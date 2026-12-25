@@ -406,3 +406,33 @@ fn without_its_key_the_folder_is_read_only() {
     assert!(message.contains("identity.key"), "{message}");
     assert!(!a.0.path().join("identity.key").exists());
 }
+
+/// Section 9: the usual place of each system, used without `--data-dir`.
+#[test]
+fn default_folder() {
+    let home = TempDir::new().unwrap();
+    let run = |variable: Option<(&str, &std::path::Path)>| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_splitp2p"));
+        command
+            .env("HOME", home.path())
+            .env_remove("XDG_DATA_HOME")
+            .env("APPDATA", home.path().join("Roaming"))
+            .envs(variable)
+            .args(["profile", "create", "Alice"]);
+        assert!(command.output().unwrap().status.success());
+    };
+    run(None);
+    let expected = if cfg!(windows) {
+        "Roaming/splitp2p"
+    } else if cfg!(target_os = "macos") {
+        "Library/Application Support/splitp2p"
+    } else {
+        ".local/share/splitp2p"
+    };
+    assert!(home.path().join(expected).join("splitp2p.db").exists());
+    if cfg!(target_os = "linux") {
+        let other = home.path().join("xdg");
+        run(Some(("XDG_DATA_HOME", &other)));
+        assert!(other.join("splitp2p/splitp2p.db").exists());
+    }
+}

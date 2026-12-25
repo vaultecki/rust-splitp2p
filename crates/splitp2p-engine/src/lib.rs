@@ -171,6 +171,14 @@ pub fn preview_invite(invite: &Secret) -> Result<InvitePreview, Error> {
     })
 }
 
+/// The usual place for data on this system (section 9). `None` if the home
+/// directory is unknown.
+pub fn default_data_dir() -> Option<PathBuf> {
+    use etcetera::BaseStrategy;
+    let strategy = etcetera::base_strategy::choose_native_strategy().ok()?;
+    Some(strategy.data_dir().join("splitp2p"))
+}
+
 fn event_of(event: NodeEvent) -> Event {
     match event {
         NodeEvent::Listening(address) => Event::Listening {

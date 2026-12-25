@@ -11,7 +11,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 #[derive(Parser)]
 #[command(name = "splitp2p", version)]
 pub struct Cli {
-    /// Ordner für Datenbank und Schlüssel
+    /// Ordner für Datenbank und Schlüssel, sonst der übliche Ort des Systems
     #[arg(long, global = true, value_name = "ORDNER")]
     pub data_dir: Option<PathBuf>,
     /// Ausgabe als JSON, Beträge in der kleinsten Einheit

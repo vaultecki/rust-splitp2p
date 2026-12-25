@@ -529,7 +529,14 @@ CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
 - Die Datenbank enthält Gruppengeheimnisse. Unter Unix hat sie die Rechte `0600`, ebenso die WAL- und die SHM-Datei.
 - `secure_delete` ist eingeschaltet, und nach dem Löschen einer Gruppe wird das WAL geleert. Auf SSDs und Dateisystemen mit Kopien (Snapshots, Copy-on-Write) garantiert das kein endgültiges Löschen.
 - Dateien liegen als `blobs/<hash>` im Datenverzeichnis und werden erst gelöscht, wenn keine Gruppe sie mehr braucht.
-- Verzeichnisse kommen aus dem Crate `directories`. `--data-dir` überschreibt sie; damit laufen auch zwei Instanzen auf einem Rechner.
+- Der Datenordner ist der übliche Ort des Systems, ermittelt mit der nativen Strategie von `etcetera`. `--data-dir` überschreibt ihn; damit laufen auch zwei Instanzen auf einem Rechner. (`directories` scheidet aus, weil es mit `option-ext` eine Abhängigkeit unter MPL-2.0 mitbringt.)
+
+  | System | Datenordner |
+  |---|---|
+  | Linux | `$XDG_DATA_HOME/splitp2p`, ohne diese Variable `~/.local/share/splitp2p` |
+  | macOS | `~/Library/Application Support/splitp2p` |
+  | Windows | `%APPDATA%\splitp2p`, üblicherweise `C:\Users\<Name>\AppData\Roaming\splitp2p` |
+
 - Beim Anlegen oder Beitreten entstehen `groups` und der eigene Mitgliedseintrag in einer Transaktion. Als Name dient der aus `profile`, er lässt sich je Gruppe ändern.
 - Wird der Profilname geändert, fragt die App, in welchen Gruppen er übernommen werden soll. Jede davon erhält eine neue Revision des Mitgliedseintrags.
 - Das Löschen einer Gruppe entfernt lokal alles, was zu ihr gehört, auch nicht mehr benötigte Dateien. Die anderen erfahren davon nichts, für sie bleibt die Person Mitglied. Das steht auch im Bestätigungsdialog.

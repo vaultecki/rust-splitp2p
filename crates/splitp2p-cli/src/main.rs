@@ -15,7 +15,7 @@ use serde_json::Value;
 use splitp2p_engine::input::{parse_amount, parse_date};
 use splitp2p_engine::{
     Command, Engine, EntryContent, Error, ExpenseInput, ExpenseView, GroupView, Network, Part,
-    RecordRef, Secret, SettlementInput, Split, SplitMode, preview_invite,
+    RecordRef, Secret, SettlementInput, Split, SplitMode, default_data_dir, preview_invite,
 };
 
 use args::{
@@ -109,7 +109,8 @@ fn print(line: &str) {
 }
 
 fn data_dir(given: Option<PathBuf>) -> Result<PathBuf> {
-    given.ok_or_else(|| text::NO_DATA_DIR.into())
+    let dir = given.or_else(default_data_dir);
+    dir.ok_or_else(|| text::NO_DATA_DIR.into())
 }
 
 fn serve(dir: &std::path::Path, args: &ServeArgs, json: bool) -> Result<()> {
