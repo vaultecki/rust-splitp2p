@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macOS is paused: GitHub had no free runners (docs/SPEC.md, section 12).
+        # macOS has its own workflow (docs/SPEC.md, section 12).
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
