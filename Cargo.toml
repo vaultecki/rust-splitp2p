@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/splitp2p-core", "crates/splitp2p-engine", "crates/splitp2p-net"]
+members = ["crates/splitp2p-cli", "crates/splitp2p-core", "crates/splitp2p-engine", "crates/splitp2p-net"]
 exclude = ["fuzz"]
 
 [workspace.package]
