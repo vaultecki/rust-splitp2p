@@ -2799,6 +2799,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "splitp2p-engine"
+version = "0.1.0"
+dependencies = [
+ "getrandom 0.4.4",
+ "splitp2p-core",
+ "splitp2p-net",
+ "tempfile",
+ "thiserror 2.0.24",
+ "tokio",
+ "tracing",
+ "zeroize",
+]
+
+[[package]]
 name = "splitp2p-net"
 version = "0.1.0"
 dependencies = [
