@@ -625,11 +625,11 @@ Bricht eine Relay-Verbindung an der Grenze ab, verbindet sich der Client neu und
 Jeder Meilenstein endet lauffähig und mit grüner CI. Der nächste beginnt erst, wenn alle Punkte erfüllt sind.
 
 **M1: Format und Salden** (`core`)
-- [ ] Alle Werte aus `test-vectors.json` werden exakt erzeugt und gelesen
-- [ ] Jede Grenze aus §5.6 hat einen Test für gerade noch gültig und gerade ungültig
-- [ ] Ausgleichsvorschläge (§8.2): höchstens `n - 1` Zahlungen, danach sind alle Salden 0, Gleichstand ist eindeutig entschieden
-- [ ] Beliebige Bytes als Envelope, Einladung oder Nachricht führen zu einem Fehler, nie zum Absturz
-- [ ] Alice erfasst 10,00 EUR, die Bob gezahlt hat: Das Guthaben hat Bob
+- [x] Alle Werte aus `test-vectors.json` werden exakt erzeugt und gelesen
+- [x] Jede Grenze aus §5.6 hat einen Test für gerade noch gültig und gerade ungültig
+- [x] Ausgleichsvorschläge (§8.2): höchstens `n - 1` Zahlungen, danach sind alle Salden 0, Gleichstand ist eindeutig entschieden
+- [x] Beliebige Bytes als Envelope, Einladung oder Nachricht führen zu einem Fehler, nie zum Absturz
+- [x] Alice erfasst 10,00 EUR, die Bob gezahlt hat: Das Guthaben hat Bob
 
 **M2: Speicher und Zusammenführen** (`core`)
 - [ ] Zufällige Reihenfolge und Dopplung ergeben immer dieselbe Prüfsumme
