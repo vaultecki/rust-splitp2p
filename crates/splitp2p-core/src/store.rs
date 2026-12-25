@@ -15,6 +15,7 @@ use zeroize::Zeroizing;
 
 use crate::crypto::{Currency, GroupKeys, GroupSecret, Signer};
 use crate::ids::{GroupId, Hash, Hash8, MemberKey, RecordId};
+use crate::input::decimals;
 use crate::invite::{Invite, InviteError};
 use crate::record::{
     CommentBody, Content, Draft, DraftContent, Envelope, ExpenseBody, MemberBody, Record,
@@ -46,6 +47,8 @@ pub enum StoreError {
     ProfileExists,
     #[error("the database belongs to an observer and cannot have a profile")]
     ObserverDatabase,
+    #[error("this version does not know the currency")]
+    UnknownCurrency,
     #[error("the name must have 1 to {MAX_MEMBER_NAME} characters")]
     InvalidName,
     #[error("the signing key does not belong to the profile")]
@@ -819,6 +822,10 @@ impl Store {
 // --- Profile and groups ---
 
 fn insert_group(tx: &Transaction<'_>, id: GroupId, invite: &Invite, now: i64) -> Result<Group> {
+    // Its amounts could be neither entered nor shown.
+    if decimals(invite.currency()).is_none() {
+        return Err(StoreError::UnknownCurrency);
+    }
     // One address per line. An address with a line break is invalid.
     let servers = invite.servers().iter().map(String::as_str);
     let servers: Vec<_> = servers.filter(|s| !s.contains(['\r', '\n'])).collect();

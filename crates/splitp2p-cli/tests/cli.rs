@@ -436,3 +436,49 @@ fn default_folder() {
         assert!(other.join("splitp2p/splitp2p.db").exists());
     }
 }
+
+#[test]
+fn currencies() {
+    let a = Device::member("Alice");
+    let message = a.fails(&["group", "create", "WG", "--currency", "EUX"], "");
+    assert!(message.contains("ISO 4217"), "{message}");
+    // A group of a newer version with the currency ZZZ.
+    let invite =
+        "splitp2p://join/pABYIAUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFAWNaWloCYUcDgFV9G9k
+";
+    let message = a.fails(&["group", "join"], invite);
+    assert!(message.contains("aktualisiere"), "{message}");
+    let create = ["group", "create", "WG", "--currency", "KWD"];
+    let g = a.json(&create)["group"].as_str().unwrap().to_owned();
+    a.ok(&["expense", "add", &g, "--title", "T", "--amount", "1,234"]);
+    assert_eq!(a.entries(&g)[0]["amount"], 1_234);
+    assert!(a.ok(&["show", &g]).contains("1,234 KWD"));
+}
+
+/// These two time zones are 26 hours apart, so their dates always differ.
+#[cfg(unix)]
+#[test]
+fn today_follows_the_time_zone() {
+    let a = Device::member("Alice");
+    let g = a.create_group();
+    let now = || std::time::UNIX_EPOCH.elapsed().unwrap().as_secs();
+    for (zone, offset) in [("EAST-14", 14), ("WEST+12", -12)] {
+        let expected = || {
+            let days = (i64::try_from(now()).unwrap() + offset * 3_600) / 86_400;
+            splitp2p_engine::input::format_date(i32::try_from(days).unwrap())
+        };
+        let before = expected();
+        let output = a
+            .command(&[
+                "--json", "expense", "add", &g, "--title", zone, "--amount", "1",
+            ])
+            .env("TZ", zone)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let entries = a.entries(&g);
+        let entry = entries.iter().find(|e| e["title"] == zone).unwrap();
+        // Midnight may pass in between.
+        assert!(entry["date"] == before.as_str() || entry["date"] == expected().as_str());
+    }
+}

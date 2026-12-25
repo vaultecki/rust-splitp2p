@@ -4,5 +4,6 @@
 //! it to libp2p and to the thread that owns the database.
 
 mod codec;
+mod gate;
 pub mod node;
 pub mod sync;

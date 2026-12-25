@@ -13,6 +13,7 @@ workspace = true
 [dependencies]
 etcetera = "0.11"
 getrandom = "0.4"
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-platform", "tzdb-zoneinfo"] }
 splitp2p-core = { path = "../splitp2p-core", version = "0.1.0" }
 splitp2p-net = { path = "../splitp2p-net", version = "0.1.0" }
 thiserror = "2"

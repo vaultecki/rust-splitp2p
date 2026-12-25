@@ -3,18 +3,43 @@
 use crate::crypto::Currency;
 use crate::validate::{AMOUNTS, DATES};
 
-/// Digits after the decimal point.
-pub fn decimals(currency: Currency) -> usize {
-    match currency.as_str() {
-        "JPY" | "KRW" | "ISK" | "VND" | "CLP" => 0,
-        _ => 2,
-    }
+// ISO 4217, list of 2026-09-17, without codes that have no minor unit.
+//
+// NEVER move or remove a code, even if ISO does: stored amounts are integers
+// in the smallest unit and would change their value. Only add new codes.
+const NO_DECIMALS: &str = "
+    BIF CLP DJF GNF ISK JPY KMF KRW PYG RWF UGX UYI VND VUV XAF XOF XPF";
+const TWO_DECIMALS: &str = "
+    AED AFN ALL AMD AOA ARS AUD AWG AZN BAM BBD BDT BMD BND BOB BOV BRL BSD
+    BTN BWP BYN BZD CAD CDF CHE CHF CHW CNY COP COU CRC CUP CVE CZK DKK DOP
+    DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GTQ GYD HKD HNL HTG HUF
+    IDR ILS INR IRR JMD KES KGS KHR KPW KYD KZT LAK LBP LKR LRD LSL MAD MDL
+    MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR
+    NZD PAB PEN PGK PHP PKR PLN QAR RON RSD RUB SAR SBD SCR SDG SEK SGD SHP
+    SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TOP TRY TTD TWD TZS UAH USD
+    USN UYU UZS VED VES WST XAD XCD XCG YER ZAR ZMW ZWG";
+const THREE_DECIMALS: &str = "
+    BHD IQD JOD KWD LYD OMR TND";
+const FOUR_DECIMALS: &str = "
+    CLF UYW";
+
+/// Digits after the decimal point, or `None` if this version does not know
+/// the currency.
+pub fn decimals(currency: Currency) -> Option<usize> {
+    let table = [
+        (0, NO_DECIMALS),
+        (2, TWO_DECIMALS),
+        (3, THREE_DECIMALS),
+        (4, FOUR_DECIMALS),
+    ];
+    let has = |codes: &str| codes.split_whitespace().any(|c| c == currency.as_str());
+    table.iter().find(|(_, codes)| has(codes)).map(|(n, _)| *n)
 }
 
 /// Text to the smallest unit. Comma and point are decimal separators;
 /// thousands separators, signs and surplus digits are refused.
 pub fn parse_amount(text: &str, currency: Currency) -> Option<u64> {
-    let decimals = decimals(currency);
+    let decimals = decimals(currency)?;
     let text = text.trim();
     let (whole, fraction) = match text.split_once([',', '.']) {
         Some((whole, fraction)) if !fraction.is_empty() => (whole, fraction),
@@ -29,14 +54,15 @@ pub fn parse_amount(text: &str, currency: Currency) -> Option<u64> {
     AMOUNTS.contains(&amount).then_some(amount)
 }
 
-/// Smallest unit to text with a decimal comma and without a currency.
-pub fn format_amount(amount: i128, currency: Currency) -> String {
-    let decimals = decimals(currency);
+/// Smallest unit to text with a decimal comma and without a currency. `None`
+/// if the currency is unknown.
+pub fn format_amount(amount: i128, currency: Currency) -> Option<String> {
+    let decimals = decimals(currency)?;
     let sign = if amount < 0 { "-" } else { "" };
     let digits = format!("{:0>1$}", amount.unsigned_abs(), decimals + 1);
     let (whole, fraction) = digits.split_at(digits.len() - decimals);
     let separator = if decimals > 0 { "," } else { "" };
-    format!("{sign}{whole}{separator}{fraction}")
+    Some(format!("{sign}{whole}{separator}{fraction}"))
 }
 
 /// `YYYY-MM-DD` to days since 1970-01-01.

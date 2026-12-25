@@ -1,6 +1,6 @@
 # SplitP2P in Rust: Spezifikation
 
-Version 1.9, Stand 25.12.2026. Vorlage war `vaultecki/py-splitp2p`, Commit `eec7f35`. Die Trennung von Profil, Gruppen und Mitgliedern folgt `vaultecki/android-splitp2p`, Commit `4a501ab`.
+Version 1.10, Stand 25.12.2026. Vorlage war `vaultecki/py-splitp2p`, Commit `eec7f35`. Die Trennung von Profil, Gruppen und Mitgliedern folgt `vaultecki/android-splitp2p`, Commit `4a501ab`.
 
 SplitP2P teilt gemeinsame Ausgaben einer Gruppe auf, ohne zentralen Server für die Daten. Jedes Gerät hält den vollständigen Stand der Gruppe und gleicht ihn verschlüsselt mit den anderen Geräten ab.
 
@@ -421,6 +421,19 @@ Die Netzwerkschicht meldet je Gruppe: `Offline`, `Searching`, `Connected { direc
 
 Protokoll `/splitp2p/sync/2` über `request_response` mit eigenem Codec: `u32` Länge big-endian, dann Bytes. Höchstens 4 MiB je Nachricht. Die Länge wird geprüft, bevor Speicher reserviert oder gelesen wird. Verbindungen und gleichzeitige Anfragen je Peer sind begrenzt.
 
+Die Grenzen richten sich danach, ob der Peer schon ein gültiges `Hello` geschickt hat, als Anfrage oder als Antwort:
+
+| Grenze | vorher | danach |
+|---|---|---|
+| Größe einer Nachricht | 64 KiB | 4 MiB |
+| Gleichzeitig angenommene Anfragen je Peer | 4 | 24 je Verbindung |
+
+Als gleichzeitig zählt eine Anfrage vom Beginn des Lesens bis zum Ende der Verarbeitung. Was darüber liegt, wird ohne Antwort geschlossen. Mit der letzten Verbindung zum Peer beginnt die Zählung neu.
+
+Alle empfangenen, noch nicht verarbeiteten Nachrichten zusammen belegen höchstens 64 MiB. Ihr Platz wird vor dem Lesen reserviert. Ist keiner frei, wartet der Stream, bis andere Nachrichten verarbeitet sind oder die 30 Sekunden abgelaufen sind.
+
+Damit ehrliche Geräte nicht an diese Grenzen stoßen, schickt ein Gerät nur `Hello` und höchstens 4 davon gleichzeitig, bis der andere eines davon gültig beantwortet hat. Alles Übrige wartet so lange.
+
 ```
 nachricht = nonce (24) || XChaCha20-Poly1305(message_key, nonce, cbor, aad)
 
@@ -469,7 +482,9 @@ Wiederholt den größten Schuldner mit dem größten Gläubiger verrechnen, bei 
 
 ### 8.3 Währungen
 
-- Nachkommastellen kommen aus einer festen Tabelle, Standard 2. Null haben JPY, KRW, ISK, VND und CLP.
+- Nachkommastellen kommen aus einer festen Tabelle nach ISO 4217 (Liste der Pflegestelle SIX vom 17.09.2026), einen Standardwert gibt es nicht. 0 Stellen haben BIF, CLP, DJF, GNF, ISK, JPY, KMF, KRW, PYG, RWF, UGX, UYI, VND, VUV, XAF, XOF und XPF, 3 Stellen BHD, IQD, JOD, KWD, LYD, OMR und TND, 4 Stellen CLF und UYW, alle übrigen 2. Codes ohne Stellenzahl (Edelmetalle, Sonderziehungsrechte, Testcodes) fehlen.
+- **Die Stellenzahl einer Währung DARF sich nie nachträglich ändern, und kein Code wird entfernt**, auch wenn ISO das tut. Beträge sind Ganzzahlen in der kleinsten Einheit ohne eigene Angabe der Stellen. Eine andere Stellenzahl würde alle gespeicherten Beträge umdeuten, und Geräte mit verschiedenen Versionen zeigten verschiedene Werte. Neue Codes dürfen dazukommen.
+- Gruppen lassen sich nur mit Codes aus der Tabelle anlegen. Nennt eine Einladung einen unbekannten Code, tritt die App nicht bei und rät, sie zu aktualisieren. Die Einladung selbst ist gültig. `original.currency` darf beim Empfang jeder Code aus drei Großbuchstaben sein (§5.6), sonst hinge die Prüfung von der Version ab.
 - Eingaben werden als Text in Ganzzahlen übersetzt, nie über `f64`. Komma und Punkt sind Dezimaltrenner, Tausendertrenner werden abgelehnt.
 - Umrechnung mit `rust_decimal`, kaufmännisch gerundet. Der umgerechnete Betrag bleibt editierbar.
 - Der Kurs wird mit der Ausgabe gespeichert und später nie neu berechnet.
@@ -583,6 +598,7 @@ Regeln:
 - Erfasser und Zahler werden getrennt angezeigt, wenn sie verschieden sind.
 - Personen werden intern immer über Schlüssel ausgewählt, nie über den Namen. Bei gleichen Namen erscheint zusätzlich ein kurzes Schlüsselstück.
 - Bei neuen Ausgaben sind die Beteiligten der letzten selbst erfassten Ausgabe vorausgewählt, beim ersten Mal alle. So stören Mitglieder nicht, die nicht mehr mitmachen.
+- „Heute“ als vorgeschlagenes Datum richtet sich nach der Zeitzone des Geräts, nicht nach UTC. Ebenso angezeigte Zeitpunkte.
 - Alle Texte liegen in einem Modul, zunächst auf Deutsch. Fehlermeldungen nennen, was zu tun ist.
 - Datenbank und Netzwerk dürfen den UI-Thread nie blockieren.
 

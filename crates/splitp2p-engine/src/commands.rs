@@ -54,6 +54,7 @@ pub(crate) fn run(context: &mut Context, shared: &Shared, command: Command) -> R
             let id = match store.create_group(&*key, &name, currency, vec![], now) {
                 // Only the name comes from the user.
                 Err(StoreError::Invite(_)) => return Err(Error::InvalidName),
+                Err(StoreError::UnknownCurrency) => return Err(Error::InvalidCurrency),
                 result => result?,
             };
             context.groups_changed();

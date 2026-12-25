@@ -620,3 +620,20 @@ fn a_given_id_is_used_once() {
     let again = dev.store.create_with_id(g, &dev.key, id, new(), CREATED);
     assert!(matches!(again, Err(StoreError::RecordExists)));
 }
+
+/// Amounts of an unknown currency could not be shown correctly.
+#[test]
+fn unknown_currencies_are_refused() {
+    let zzz = splitp2p_core::crypto::Currency::parse("ZZZ").unwrap();
+    let mut dev = Device::new(alice(), "Alice");
+    let created = dev.store.create_group(&dev.key, "G", zzz, vec![], CREATED);
+    assert!(matches!(created, Err(StoreError::UnknownCurrency)));
+    let secret = splitp2p_core::crypto::GroupSecret::from_bytes([3; 32]);
+    let invite = splitp2p_core::invite::Invite::new(secret, zzz, "G", vec![]).unwrap();
+    let joined = dev.store.join(&dev.key, &invite, CREATED);
+    assert!(matches!(joined, Err(StoreError::UnknownCurrency)));
+    let mut observer = Store::open_in_memory().unwrap();
+    let joined = observer.join_as_observer(&invite, CREATED);
+    assert!(matches!(joined, Err(StoreError::UnknownCurrency)));
+    assert_eq!(dev.store.groups().count() + observer.groups().count(), 0);
+}

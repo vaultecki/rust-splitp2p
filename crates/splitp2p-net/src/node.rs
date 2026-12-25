@@ -26,7 +26,8 @@ use splitp2p_core::store::Store;
 use thiserror::Error;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
-use crate::codec::{Framed, PROTOCOL};
+use crate::codec::{Message, PROTOCOL};
+use crate::gate::Gated;
 use crate::sync::{Action, GroupStatus, Now, Sync, SyncEvent};
 
 const TICK: Duration = Duration::from_secs(1);
@@ -145,8 +146,8 @@ enum Work {
     Job(Job),
     Connected(PeerId),
     Disconnected(PeerId),
-    Request(PeerId, u64, Vec<u8>),
-    Response(u64, Option<Vec<u8>>),
+    Request(PeerId, u64, Message),
+    Response(u64, Option<Message>),
     Listening(Multiaddr),
     Stop,
 }
@@ -307,8 +308,15 @@ fn handle(context: &mut Context, work: Work, on_event: &mut OnEvent) {
     match work {
         Work::Connected(peer) => sync.connected(store, now(), peer),
         Work::Disconnected(peer) => sync.disconnected(now(), peer),
-        Work::Request(peer, token, bytes) => sync.request(store, now(), peer, token, &bytes),
-        Work::Response(tag, bytes) => sync.response(store, now(), tag, bytes),
+        // The messages hold their share of the limits until here. The answer
+        // leaves later, so the peer never sees a place that is still taken.
+        Work::Request(peer, token, message) => {
+            sync.request(store, now(), peer, token, &message.bytes);
+        }
+        Work::Response(tag, message) => {
+            let bytes = message.as_ref().map(|m| m.bytes.as_slice());
+            sync.response(store, now(), tag, bytes);
+        }
         Work::Job(_) | Work::Listening(_) | Work::Stop => {}
     }
 }
@@ -339,7 +347,7 @@ mod behaviour {
         pub limits: connection_limits::Behaviour,
         pub ping: ping::Behaviour,
         pub mdns: Toggle<mdns::tokio::Behaviour>,
-        pub sync: request_response::Behaviour<Framed>,
+        pub sync: Gated,
     }
 }
 
@@ -366,12 +374,15 @@ fn build_swarm(config: &NetConfig) -> Result<Swarm<Behaviour>, NodeError> {
         limits: connection_limits::Behaviour::new(limits),
         ping: ping::Behaviour::default(),
         mdns: mdns.into(),
-        sync: request_response::Behaviour::new(
-            [(PROTOCOL, ProtocolSupport::Full)],
-            request_response::Config::default()
-                .with_request_timeout(REQUEST_TIMEOUT)
-                .with_max_concurrent_streams(MAX_STREAMS),
-        ),
+        sync: Gated::new(|codec| {
+            request_response::Behaviour::with_codec(
+                codec,
+                [(PROTOCOL, ProtocolSupport::Full)],
+                request_response::Config::default()
+                    .with_request_timeout(REQUEST_TIMEOUT)
+                    .with_max_concurrent_streams(MAX_STREAMS),
+            )
+        }),
     };
     let mut swarm = SwarmBuilder::with_existing_identity(keypair)
         .with_tokio()
@@ -391,12 +402,7 @@ fn build_swarm(config: &NetConfig) -> Result<Swarm<Behaviour>, NodeError> {
         .build();
 
     let mut listening = false;
-    let hosts: &[&str] = if config.local_only {
-        &["/ip4/127.0.0.1"]
-    } else {
-        &["/ip4/0.0.0.0", "/ip6/::"]
-    };
-    for host in hosts {
+    for host in hosts(config.local_only, has_ipv6()) {
         for transport in [|p| format!("tcp/{p}"), |p| format!("udp/{p}/quic-v1")] {
             let listen = |swarm: &mut Swarm<Behaviour>, port: u16| {
                 let address: Multiaddr = format!("{host}/{}", transport(port))
@@ -405,12 +411,14 @@ fn build_swarm(config: &NetConfig) -> Result<Swarm<Behaviour>, NodeError> {
                 swarm.listen_on(address).map_err(failed)
             };
             let result = listen(&mut swarm, config.port).or_else(|error| {
-                tracing::warn!("port {} is taken: {error}", config.port);
+                tracing::warn!(
+                    "cannot use port {} on {host}, trying another one: {error}",
+                    config.port
+                );
                 listen(&mut swarm, 0)
             });
             match result {
                 Ok(_) => listening = true,
-                // Computers without IPv6 are normal.
                 Err(error) => tracing::warn!("cannot listen on {host}: {error}"),
             }
         }
@@ -419,6 +427,26 @@ fn build_swarm(config: &NetConfig) -> Result<Swarm<Behaviour>, NodeError> {
         Ok(swarm)
     } else {
         Err(failed("no address to listen on"))
+    }
+}
+
+/// Whether the system knows IPv6 at all, connected or not.
+fn has_ipv6() -> bool {
+    match std::net::UdpSocket::bind("[::]:0") {
+        Ok(_) => true,
+        Err(error) => {
+            tracing::info!("no IPv6 on this device: {error}");
+            false
+        }
+    }
+}
+
+/// Where to listen.
+fn hosts(local_only: bool, ipv6: bool) -> &'static [&'static str] {
+    match (local_only, ipv6) {
+        (true, _) => &["/ip4/127.0.0.1"],
+        (false, true) => &["/ip4/0.0.0.0", "/ip6/::"],
+        (false, false) => &["/ip4/0.0.0.0"],
     }
 }
 
@@ -438,7 +466,7 @@ struct Network {
     work: Sender<Work>,
     targets: HashMap<PeerId, Target>,
     tags: HashMap<OutboundRequestId, u64>,
-    channels: HashMap<u64, ResponseChannel<Vec<u8>>>,
+    channels: HashMap<u64, ResponseChannel<Message>>,
     next_token: u64,
     ping_failures: HashMap<PeerId, u32>,
 }
@@ -490,13 +518,13 @@ impl Network {
             Command::Act(Action::Respond { token, bytes }) => {
                 // Dropping the channel closes the stream without an answer.
                 if let (Some(channel), Some(bytes)) = (self.channels.remove(&token), bytes) {
-                    let _ = self
-                        .swarm
+                    self.swarm
                         .behaviour_mut()
                         .sync
                         .send_response(channel, bytes);
                 }
             }
+            Command::Act(Action::Greeted { peer }) => self.swarm.behaviour().sync.open(&peer),
             Command::Act(Action::Disconnect { peer }) => {
                 if let Some(target) = self.targets.get_mut(&peer) {
                     target.next = Instant::now() + STRANGER_PAUSE;
@@ -607,11 +635,11 @@ impl Network {
         }
     }
 
-    fn on_sync(&mut self, event: request_response::Event<Vec<u8>, Vec<u8>>) {
-        use request_response::{Event, Message};
+    fn on_sync(&mut self, event: request_response::Event<Message, Message>) {
+        use request_response::Event;
         match event {
             Event::Message { peer, message, .. } => match message {
-                Message::Request {
+                request_response::Message::Request {
                     request, channel, ..
                 } => {
                     let token = self.next_token;
@@ -619,7 +647,7 @@ impl Network {
                     self.channels.insert(token, channel);
                     self.tell(Work::Request(peer, token, request));
                 }
-                Message::Response {
+                request_response::Message::Response {
                     request_id,
                     response,
                 } => self.finished(request_id, Some(response)),
@@ -634,9 +662,21 @@ impl Network {
         }
     }
 
-    fn finished(&mut self, id: OutboundRequestId, response: Option<Vec<u8>>) {
+    fn finished(&mut self, id: OutboundRequestId, response: Option<Message>) {
         if let Some(tag) = self.tags.remove(&id) {
             self.tell(Work::Response(tag, response));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_ipv6_only_ipv4_is_tried() {
+        assert_eq!(hosts(false, false), ["/ip4/0.0.0.0"]);
+        assert_eq!(hosts(false, true), ["/ip4/0.0.0.0", "/ip6/::"]);
+        assert_eq!(hosts(true, true), ["/ip4/127.0.0.1"]);
     }
 }
