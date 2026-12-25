@@ -67,3 +67,12 @@ fn sealing_binds_context() {
     *changed.last_mut().unwrap() ^= 1;
     assert!(keys.open(b"A", b"B", Request, &changed).is_err());
 }
+
+#[test]
+fn stored_groups_are_redacted() {
+    let dev = Device::joined(alice(), "Alice");
+    let group = scope().id;
+    let info = dev.store.info(group).unwrap();
+    let out = format!("{info:?} {:?}", dev.store).to_lowercase();
+    assert!(!out.contains("1111") && !out.contains("17, 17"), "{out}");
+}

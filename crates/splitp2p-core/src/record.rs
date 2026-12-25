@@ -7,7 +7,7 @@ use crate::crypto::{SignError, Signer, sign_record};
 use crate::ids::{GroupId, Hash, MemberKey, RecordId};
 use crate::text::{clean, clean_file_name};
 use crate::validate::{GroupScope, ValidationError, validate};
-use crate::wire::encode;
+use crate::wire::{decode_exact, encode};
 
 pub const FORMAT_VERSION: u8 = 2;
 
@@ -191,11 +191,12 @@ pub enum Content {
     Unknown,
 }
 
-/// A record that passed [`validate`]. There is no other way to obtain one.
+/// A record that passed [`validate`], now or before it was stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Record {
     pub(crate) envelope: Envelope,
     pub(crate) payload_hash: Hash,
+    pub(crate) group: GroupId,
     pub(crate) kind: u16,
     pub(crate) id: RecordId,
     pub(crate) rev: u64,
@@ -236,6 +237,10 @@ impl Record {
     pub fn author(&self) -> MemberKey {
         self.envelope.author
     }
+    /// The group it was checked against.
+    pub fn group(&self) -> GroupId {
+        self.group
+    }
     pub fn id(&self) -> RecordId {
         self.id
     }
@@ -269,6 +274,18 @@ impl Record {
     }
     pub fn to_envelope(&self) -> Vec<u8> {
         encode(&self.envelope)
+    }
+    /// Compares what the author wrote, without revision and times. Works on
+    /// the stored bytes and thus also for unknown kinds.
+    pub(crate) fn same_content(&self, other: &Self) -> bool {
+        let body = |r: &Self| {
+            decode_exact::<RecordPayload>(r.payload())
+                .map(|p| p.body)
+                .ok()
+        };
+        self.kind == other.kind
+            && self.is_deleted() == other.is_deleted()
+            && body(self) == body(other)
     }
 }
 
