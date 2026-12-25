@@ -4,7 +4,7 @@
 //! follows only after the commit, so a failure changes neither.
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use rusqlite::{
@@ -262,7 +262,7 @@ fn make_private(path: &Path) -> std::io::Result<()> {
     for suffix in ["", "-wal", "-shm"] {
         let mut file = path.as_os_str().to_owned();
         file.push(suffix);
-        let file = PathBuf::from(file);
+        let file = std::path::PathBuf::from(file);
         match file.metadata() {
             Ok(meta) if meta.permissions().mode() & 0o777 != 0o600 => {
                 std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600))?;
