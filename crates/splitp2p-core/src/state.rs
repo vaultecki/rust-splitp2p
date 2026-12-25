@@ -98,9 +98,23 @@ impl GroupState {
 
     /// Comments on one record in reading order (section 5.7).
     pub fn comments(&self, target: RecordKey) -> Vec<&Record> {
-        let mut entries: Vec<_> = self.comments_with_order(target).collect();
-        entries.sort_by_key(|(order, r)| (*order, r.created_at(), r.author(), r.id()));
-        entries.into_iter().map(|(_, r)| r).collect()
+        self.threads().remove(&target).unwrap_or_default()
+    }
+
+    /// All comments by the record they belong to, each in reading order.
+    pub fn threads(&self) -> BTreeMap<RecordKey, Vec<&Record>> {
+        let mut threads: BTreeMap<RecordKey, Vec<(u32, &Record)>> = BTreeMap::new();
+        for record in self.records() {
+            if let Content::Comment(c) = record.content() {
+                let target = (c.target_author, c.target_id);
+                threads.entry(target).or_default().push((c.order, record));
+            }
+        }
+        let sorted = threads.into_iter().map(|(target, mut entries)| {
+            entries.sort_by_key(|(order, r)| (*order, r.created_at(), r.author(), r.id()));
+            (target, entries.into_iter().map(|(_, r)| r).collect())
+        });
+        sorted.collect()
     }
 
     fn comments_with_order(&self, target: RecordKey) -> impl Iterator<Item = (u32, &Record)> {

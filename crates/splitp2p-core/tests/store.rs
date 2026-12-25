@@ -602,3 +602,18 @@ fn files_are_private() {
     }
     drop((dev, second));
 }
+
+#[test]
+fn a_given_id_is_used_once() {
+    let mut dev = Device::new(alice(), "Alice");
+    let g = dev.join(&invite());
+    let id = RecordId([9; 16]);
+    let new = || NewRecord::Expense(expense());
+    let record = dev
+        .store
+        .create_with_id(g, &dev.key, id, new(), CREATED)
+        .unwrap();
+    assert_eq!((record.id(), record.rev()), (id, 1));
+    let again = dev.store.create_with_id(g, &dev.key, id, new(), CREATED);
+    assert!(matches!(again, Err(StoreError::RecordExists)));
+}

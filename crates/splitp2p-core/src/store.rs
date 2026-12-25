@@ -54,6 +54,8 @@ pub enum StoreError {
     UnknownGroup,
     #[error("unknown record")]
     UnknownRecord,
+    #[error("there already is a record with this id")]
+    RecordExists,
     #[error("only the author can change a record")]
     NotAuthor,
     #[error("the record is deleted")]
@@ -718,8 +720,23 @@ impl Store {
         new: NewRecord,
         now: i64,
     ) -> Result<Record> {
-        let record_id = RecordId::random()?;
-        self.write_own(id, signer, now, |state, _| {
+        self.create_with_id(id, signer, RecordId::random()?, new, now)
+    }
+
+    /// Like [`Self::create`] for an id that is already in use elsewhere:
+    /// it decides who pays spare units of a split (section 8.1).
+    pub fn create_with_id(
+        &mut self,
+        id: GroupId,
+        signer: &dyn Signer,
+        record_id: RecordId,
+        new: NewRecord,
+        now: i64,
+    ) -> Result<Record> {
+        self.write_own(id, signer, now, |state, own| {
+            if state.get((own, record_id)).is_some() {
+                return Err(StoreError::RecordExists);
+            }
             let content = match new {
                 NewRecord::Expense(body) => DraftContent::Expense(body),
                 NewRecord::Settlement(body) => DraftContent::Settlement(body),
