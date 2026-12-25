@@ -16,3 +16,9 @@ unsafe_code = "forbid"
 unwrap_used = "warn"
 expect_used = "warn"
 float_arithmetic = "warn"
+
+# Tests sign and check thousands of records.
+[profile.dev.package.curve25519-dalek]
+opt-level = 3
+[profile.dev.package.sha2]
+opt-level = 3

@@ -1,0 +1,38 @@
+CREATE TABLE profile (
+  id INTEGER PRIMARY KEY CHECK (id = 0),
+  public_key BLOB NOT NULL, name TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE groups (
+  group_id BLOB PRIMARY KEY, secret BLOB NOT NULL, currency TEXT NOT NULL,
+  name TEXT NOT NULL, servers TEXT NOT NULL, created_at INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE group_members (
+  group_id BLOB NOT NULL REFERENCES groups ON DELETE CASCADE,
+  public_key BLOB NOT NULL, name TEXT NOT NULL,
+  joined_at INTEGER NOT NULL,
+  PRIMARY KEY (group_id, public_key)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE records (
+  group_id BLOB NOT NULL REFERENCES groups ON DELETE CASCADE,
+  author BLOB NOT NULL, id BLOB NOT NULL,
+  kind INTEGER NOT NULL, rev INTEGER NOT NULL, deleted INTEGER NOT NULL,
+  payload_hash BLOB NOT NULL, payload BLOB NOT NULL, sig BLOB NOT NULL,
+  received_at INTEGER NOT NULL,
+  PRIMARY KEY (group_id, author, id)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE blobs (
+  group_id BLOB NOT NULL REFERENCES groups ON DELETE CASCADE,
+  hash BLOB NOT NULL, state INTEGER NOT NULL,
+  PRIMARY KEY (group_id, hash)
+) STRICT, WITHOUT ROWID;
+
+CREATE TABLE rates (
+  base TEXT NOT NULL, quote TEXT NOT NULL, rate TEXT NOT NULL,
+  fetched_at INTEGER NOT NULL, PRIMARY KEY (base, quote)
+) STRICT;
+
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;

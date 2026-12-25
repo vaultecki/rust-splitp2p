@@ -1,6 +1,6 @@
 # SplitP2P in Rust: Spezifikation
 
-Version 1.7, Stand 25.12.2026. Vorlage war `vaultecki/py-splitp2p`, Commit `eec7f35`. Die Trennung von Profil, Gruppen und Mitgliedern folgt `vaultecki/android-splitp2p`, Commit `4a501ab`.
+Version 1.8, Stand 25.12.2026. Vorlage war `vaultecki/py-splitp2p`, Commit `eec7f35`. Die Trennung von Profil, Gruppen und Mitgliedern folgt `vaultecki/android-splitp2p`, Commit `4a501ab`.
 
 SplitP2P teilt gemeinsame Ausgaben einer Gruppe auf, ohne zentralen Server für die Daten. Jedes Gerät hält den vollständigen Stand der Gruppe und gleicht ihn verschlüsselt mit den anderen Geräten ab.
 
@@ -165,7 +165,9 @@ Die Bytes von `payload` MÜSSEN unverändert gespeichert und weitergegeben werde
 - Verdrängt eine empfangene Fassung einen eigenen Eintrag mit anderem Inhalt, zeigt die App das an, zum Beispiel „Dein Name wurde durch eine neuere Fassung ersetzt“. Sie schreibt die alte Fassung nicht automatisch neu, sonst könnten sich zwei Geräte mit derselben Identität endlos überschreiben.
 - Über welchen Peer ein Eintrag ankommt, ist ohne Bedeutung. Es zählen nur Signatur, Autor und Revision, nie der Absender.
 - Gespeichert wird nur die gewinnende Fassung. Die Oberfläche zeigt ab `rev > 1` „bearbeitet“ mit Zeitpunkt.
-- Löschen ist eine neue Revision mit `deleted = true` und leerem `body`. Sie bleibt dauerhaft gespeichert.
+- Löschen ist eine neue Revision mit `deleted = true` und leerem `body`. Sie bleibt dauerhaft gespeichert. Gelöschte Einträge lassen sich lokal nicht wieder ändern. Kommt trotzdem eine höhere Revision an, gilt die normale Gewinnregel.
+- Das Zusammenführen liefert je Eintrag genau eines dieser Ergebnisse: neu, ersetzt, bekannt, veraltet, abgelehnt (§5.6) oder Gruppe voll (§5.6). „Ersetzt“ sagt zusätzlich, ob ein eigener Eintrag mit anderem Inhalt verdrängt wurde.
+- Passt der Signaturschlüssel nicht zum gespeicherten Profil, sind eigene Änderungen gesperrt. Lesen und Abgleichen bleiben möglich.
 
 ### 5.4 Eintragsarten
 
@@ -273,7 +275,7 @@ Die Prüfung hängt nur vom Eintrag selbst und der Gruppe ab, nie von Uhrzeit, R
 
 Verweist ein Eintrag auf unbekannte Mitglieder oder Ziele, wird er **angenommen**, weil der fehlende Eintrag später kommen kann. Bis dahin zeigt die Oberfläche die ersten 8 Hexzeichen des Schlüssels.
 
-Eine Gruppe nimmt höchstens 50.000 Einträge auf. Das ist reiner Schutz vor Überlastung und nicht Teil der Prüfung: Ist die Grenze erreicht, zeigt die App eine Warnung, dass der Abgleich unvollständig ist.
+Eine Gruppe nimmt höchstens 50.000 Einträge auf. Das ist reiner Schutz vor Überlastung und nicht Teil der Prüfung: Ist die Grenze erreicht, werden neue Einträge nicht mehr aufgenommen, auch keine eigenen. Das ist ein eigenes Ergebnis („Gruppe voll“) und keine Ablehnung: Der Eintrag ist gültig, es fehlt nur der Platz. Änderungen und Löschungen bereits gespeicherter Einträge werden immer angenommen. Die App zeigt eine Warnung, dass der Abgleich unvollständig ist.
 
 Abgelehnte Fassungen werden für die laufende Sitzung mit Schlüssel und Hash gemerkt und nicht erneut angefordert.
 
@@ -293,7 +295,7 @@ Daraus folgt für die Sonderfälle, jeweils **ohne eigenen Code**:
 | Fall | Verhalten |
 |---|---|
 | Gruppe lokal gelöscht | Nur das eigene Gerät vergisst sie. Für die anderen ändert sich nichts. |
-| Dieselbe Einladung danach nochmals genutzt | Für die App ein normaler Beitritt. Weil der Schlüssel derselbe ist, bleibt es dieselbe Person, und der Abgleich bringt die alten Einträge zurück. War ein älterer Name in der Gruppe bekannt, gewinnt er und lässt sich danach ändern. |
+| Dieselbe Einladung danach nochmals genutzt | Für die App ein normaler Beitritt. Weil der Schlüssel derselbe ist, bleibt es dieselbe Person, und der Abgleich bringt die alten Einträge zurück. War in der Gruppe schon eine Fassung des Namens ab `rev = 2` bekannt, gewinnt sie. Bei `rev = 1` entscheidet wie immer der Hash, welcher der beiden Namen gilt, auf allen Geräten gleich. Der Name lässt sich danach ändern. |
 | Gerät oder Schlüssel verloren | Beitritt mit neuem Schlüssel, also als neue Person. Alte Einträge bleiben gültig, sind aber nicht mehr änderbar. Den offenen Saldo gleicht eine normale Zahlung zwischen alter und neuer Person aus, die jedes Mitglied erfassen kann. |
 | Jemand soll nicht mehr dabei sein | Neue Gruppe anlegen und die übrigen einladen |
 
@@ -347,7 +349,12 @@ Regeln:
 
 ### 6.4 Gruppenbindung
 
-Jede Datenbankfunktion, die Gruppendaten liest oder schreibt, MUSS eine `GroupId` als Pflichtparameter haben. Eine Funktion ohne diesen Parameter darf es nicht geben.
+Jede Datenbankfunktion, die Gruppendaten liest oder schreibt, MUSS eine `GroupId` als Pflichtparameter haben. Eine Funktion ohne diesen Parameter darf es nicht geben, mit zwei Ausnahmen:
+
+1. Die Liste der eigenen Gruppen, nur aus der Tabelle `groups`
+2. Ab M6 die Frage, ob irgendeine Gruppe eine Datei noch braucht. Sie liefert nur ja oder nein.
+
+`profile`, `settings` und `rates` enthalten keine Gruppendaten und sind nicht betroffen.
 
 ## 7. Netzwerk
 
@@ -506,7 +513,11 @@ CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
 
 - `records` ist die einzige Quelle für synchronisierte Daten. `group_members` wird in derselben Transaktion fortgeschrieben und nie direkt geändert. Es lässt sich jederzeit aus `records` neu aufbauen; ein Test vergleicht beides.
 - Ausgaben, Zahlungen und Kommentare haben keine eigenen Tabellen. Ihr Stand wird beim Öffnen aus `records` in den Speicher geladen und danach fortgeschrieben.
-- Vergleichen und Schreiben eines Eintrags passieren in einer Transaktion.
+- Vergleichen und Schreiben eines Eintrags passieren in einer Transaktion. Der Stand im Speicher ändert sich erst nach erfolgreichem Commit. Hat ein anderer Prozess dieselbe Datenbank geändert, wird der Stand vor dem Vergleichen neu geladen.
+- Beim Laden wird die Signatur nicht erneut geprüft, denn das geschah schon beim Empfang. Alles andere aus §5.6 wird geprüft, dazu `payload_hash` gegen das neu berechnete `SHA-256(payload)` und die Spalten gegen den Inhalt. Ein beschädigter Eintrag verhindert das Öffnen der Gruppe nicht: Er wird protokolliert, zählt weder in Salden noch in der Prüfsumme und darf durch jede gültige Fassung ersetzt werden. So holt der Abgleich ihn zurück.
+- Ist `user_version` neuer als die App, wird die Datenbank weder geöffnet noch verändert.
+- Die Datenbank enthält Gruppengeheimnisse. Unter Unix hat sie die Rechte `0600`, ebenso die WAL- und die SHM-Datei.
+- `secure_delete` ist eingeschaltet, und nach dem Löschen einer Gruppe wird das WAL geleert. Auf SSDs und Dateisystemen mit Kopien (Snapshots, Copy-on-Write) garantiert das kein endgültiges Löschen.
 - Dateien liegen als `blobs/<hash>` im Datenverzeichnis und werden erst gelöscht, wenn keine Gruppe sie mehr braucht.
 - Verzeichnisse kommen aus dem Crate `directories`. `--data-dir` überschreibt sie; damit laufen auch zwei Instanzen auf einem Rechner.
 - Beim Anlegen oder Beitreten entstehen `groups` und der eigene Mitgliedseintrag in einer Transaktion. Als Name dient der aus `profile`, er lässt sich je Gruppe ändern.
@@ -613,7 +624,7 @@ Bricht eine Relay-Verbindung an der Grenze ab, verbindet sich der Client neu und
 ## 12. Qualität
 
 - `unsafe_code = "forbid"` im gesamten Workspace
-- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` und `cargo deny check` laufen in der CI auf Linux, Windows und macOS
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` und `cargo deny check` laufen in der CI auf Linux und Windows. macOS ist seit dem 25.12.2026 ausgesetzt, weil GitHub zu wenige Runner frei hatte, und MUSS vor den macOS-Paketen in M7 wieder dazukommen
 - Kein `unwrap` oder `expect` auf Daten aus Netz, Datei oder Eingabe
 - `thiserror` in Bibliotheken, `tracing` für Logs
 - Eigenschaftstests (`proptest`): Salden ergeben 0, Aufteilung ergibt den Betrag, Zusammenführen ist unabhängig von Reihenfolge und Wiederholung
@@ -632,14 +643,14 @@ Jeder Meilenstein endet lauffähig und mit grüner CI. Der nächste beginnt erst
 - [x] Alice erfasst 10,00 EUR, die Bob gezahlt hat: Das Guthaben hat Bob
 
 **M2: Speicher und Zusammenführen** (`core`)
-- [ ] Zufällige Reihenfolge und Dopplung ergeben immer dieselbe Prüfsumme
-- [ ] Mallory legt einen Eintrag mit Alices ID an: Alices Eintrag bleibt unverändert
-- [ ] Unbekannte `kind`-Werte und Felder überstehen Speichern und Weitergabe bytegleich
-- [ ] Gruppe lokal löschen und mit derselben Einladung neu hinzufügen: Nach dem Abgleich sind Einträge und Salden wie vorher. Kennt die Gruppe den eigenen `Member` mit `rev = 5`, erhält die nächste Namensänderung `rev = 6` und gewinnt überall.
-- [ ] Bobs `Member`-Fassungen 1 bis 3 treffen über verschiedene Peers, vertauscht und mehrfach ein: Es gilt immer Fassung 3. Eine von Mallory veränderte Fassung wird abgelehnt.
-- [ ] Alice ist in zwei Gruppen mit verschiedenen Namen: Umbenennen in der einen ändert die andere nicht
-- [ ] `group_members`, neu aufgebaut aus `records`, ist identisch mit dem fortgeschriebenen Stand
-- [ ] Nach dem Löschen einer Gruppe bleibt in keiner Tabelle etwas von ihr zurück, andere Gruppen sind unverändert
+- [x] Zufällige Reihenfolge und Dopplung ergeben immer dieselbe Prüfsumme
+- [x] Mallory legt einen Eintrag mit Alices ID an: Alices Eintrag bleibt unverändert
+- [x] Unbekannte `kind`-Werte und Felder überstehen Speichern und Weitergabe bytegleich
+- [x] Gruppe lokal löschen und mit derselben Einladung neu hinzufügen: Nach dem Abgleich sind Einträge und Salden wie vorher. Kennt die Gruppe den eigenen `Member` mit `rev = 5`, erhält die nächste Namensänderung `rev = 6` und gewinnt überall.
+- [x] Bobs `Member`-Fassungen 1 bis 3 treffen über verschiedene Peers, vertauscht und mehrfach ein: Es gilt immer Fassung 3. Eine von Mallory veränderte Fassung wird abgelehnt.
+- [x] Alice ist in zwei Gruppen mit verschiedenen Namen: Umbenennen in der einen ändert die andere nicht
+- [x] `group_members`, neu aufgebaut aus `records`, ist identisch mit dem fortgeschriebenen Stand
+- [x] Nach dem Löschen einer Gruppe bleibt in keiner Tabelle etwas von ihr zurück, andere Gruppen sind unverändert
 
 **M3: Abgleich im WLAN** (`net`, `engine`, `cli`)
 - [ ] Zwei Prozesse mit getrenntem `--data-dir` gleichen Anlegen, Ändern und Löschen ab

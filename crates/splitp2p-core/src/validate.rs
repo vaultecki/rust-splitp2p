@@ -21,11 +21,13 @@ use crate::wire::{decode_exact, map_entries};
 pub const MAX_PAYLOAD: usize = 65_000;
 pub const MAX_SHARES: usize = 100;
 pub const PERCENT_TOTAL: u64 = 10_000;
-const MAX_REV: u64 = (1 << 63) - 1;
+pub(crate) const MAX_REV: u64 = (1 << 63) - 1;
 const TIMESTAMPS: RangeInclusive<i64> = 0..=253_402_300_799_999;
 const AMOUNTS: RangeInclusive<u64> = 1..=1_000_000_000_000;
 const DATES: RangeInclusive<i32> = 0..=2_932_896;
-const ORDERS: RangeInclusive<u32> = 1..=1_000_000;
+pub(crate) const MAX_ORDER: u32 = 1_000_000;
+const ORDERS: RangeInclusive<u32> = 1..=MAX_ORDER;
+pub(crate) const MAX_MEMBER_NAME: usize = 40;
 const ATTACHMENT_SIZES: RangeInclusive<u32> = 1..=10 * 1024 * 1024;
 const MAX_ATTACHMENTS: usize = 5;
 const MAX_RATE_LEN: usize = 20;
@@ -114,6 +116,15 @@ pub fn validate(envelope: &[u8], scope: &GroupScope) -> Result<Record, Validatio
     verify_record(&envelope.author, &envelope.payload, &envelope.sig)
         .map_err(|_| E::BadSignature)?;
 
+    check_signed(envelope, scope)
+}
+
+/// Steps 3 to 5, for an envelope whose signature is known to be good:
+/// checked just now or before the record was stored.
+pub(crate) fn check_signed(
+    envelope: Envelope,
+    scope: &GroupScope,
+) -> Result<Record, ValidationError> {
     // 3. Header.
     let payload: RecordPayload =
         decode_exact(&envelope.payload).map_err(|_| E::PayloadMalformed)?;
@@ -141,6 +152,7 @@ pub fn validate(envelope: &[u8], scope: &GroupScope) -> Result<Record, Validatio
     Ok(Record {
         payload_hash: Hash::of(&envelope.payload),
         envelope,
+        group: payload.group,
         kind: payload.kind,
         id: payload.id,
         rev: payload.rev,
@@ -158,7 +170,7 @@ fn check_content(kind: u16, body: &[u8], scope: &GroupScope) -> Result<Content, 
     Ok(match kind {
         kind::MEMBER => {
             let body: MemberBody = decode_body(body)?;
-            limit(is_line(&body.name, 40), Field::Name)?;
+            limit(is_line(&body.name, MAX_MEMBER_NAME), Field::Name)?;
             Content::Member(body)
         }
         kind::EXPENSE => {
