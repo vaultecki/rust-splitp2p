@@ -286,6 +286,9 @@ fn changes_of_another_process_are_noticed() {
         .change(group, &one.key, key, Change::Expense(expense()), 1)
         .unwrap();
     assert_eq!(b.rev(), 2);
+    // The write has loaded the changes, but they are still reported once.
+    assert!(one.store.refresh().unwrap());
+    assert!(!one.store.refresh().unwrap());
     assert!(two.store.refresh().unwrap());
     assert!(!two.store.refresh().unwrap());
     assert_eq!(one.digest(group), two.digest(group));

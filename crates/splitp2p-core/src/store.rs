@@ -175,6 +175,8 @@ struct Group {
 struct Memory {
     /// Changes when another connection commits.
     data_version: i64,
+    /// Loaded again since the last [`Store::refresh`].
+    reloaded: bool,
     profile: Option<Profile>,
     groups: BTreeMap<GroupId, Group>,
 }
@@ -316,6 +318,7 @@ impl Memory {
         }
         Ok(Self {
             data_version: data_version(tx)?,
+            reloaded: false,
             profile,
             groups,
         })
@@ -351,6 +354,7 @@ fn begin<'c>(db: &'c mut Connection, memory: &mut Memory) -> Result<Transaction<
     if data_version(&tx)? != memory.data_version {
         check_version(&tx)?;
         *memory = Memory::load(&tx)?;
+        memory.reloaded = true;
     }
     Ok(tx)
 }
@@ -902,13 +906,13 @@ impl Store {
     }
 
     /// Loads changes made by another process. Returns whether there were
-    /// any. Needs no lock if there were none.
+    /// any since the last call. Needs no lock if there were none.
     pub fn refresh(&mut self) -> Result<bool> {
-        if data_version(&self.db)? == self.memory.data_version {
-            return Ok(false);
+        if data_version(&self.db)? != self.memory.data_version {
+            begin(&mut self.db, &mut self.memory)?.commit()?;
         }
-        begin(&mut self.db, &mut self.memory)?.commit()?;
-        Ok(true)
+        // Any write may have loaded them already.
+        Ok(std::mem::take(&mut self.memory.reloaded))
     }
 
     /// Whether this version should be requested from another device. In a
