@@ -46,8 +46,12 @@ pub enum Error {
 
     #[error("invalid name")]
     InvalidName,
+    /// Not a code of ISO 4217 when creating a group.
     #[error("invalid currency")]
     InvalidCurrency,
+    /// An invitation names a currency that only a newer version may know.
+    #[error("unknown currency")]
+    UnknownCurrency,
     #[error("invalid invitation")]
     InvalidInvite,
     #[error("malformed address")]
@@ -90,6 +94,7 @@ impl From<StoreError> for Error {
             StoreError::ProfileExists => Self::ProfileExists,
             StoreError::ObserverDatabase => Self::ObserverFolder,
             StoreError::InvalidName => Self::InvalidName,
+            StoreError::UnknownCurrency => Self::UnknownCurrency,
             StoreError::SignerMismatch => Self::ReadOnly,
             StoreError::UnknownGroup => Self::UnknownGroup,
             StoreError::UnknownRecord => Self::UnknownRecord,

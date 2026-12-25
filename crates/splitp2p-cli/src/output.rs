@@ -164,7 +164,8 @@ fn signed(amount: i64, currency: &str) -> String {
 }
 
 fn money(amount: i64, currency: &str) -> String {
-    let amount = format_amount(amount, currency).replace('.', ",");
+    // Groups with an unknown currency cannot be added.
+    let amount = format_amount(amount, currency).unwrap_or_else(|| "?".into());
     format!("{amount} {currency}")
 }
 

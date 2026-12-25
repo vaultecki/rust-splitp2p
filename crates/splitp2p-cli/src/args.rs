@@ -110,7 +110,7 @@ pub struct ExpenseFields {
     /// Wer bezahlt hat, sonst man selbst
     #[arg(long, value_name = "PERSON")]
     pub payer: Option<String>,
-    /// JJJJ-MM-TT, sonst heute (UTC)
+    /// JJJJ-MM-TT, sonst heute
     #[arg(long, value_name = "DATUM")]
     pub date: Option<String>,
     /// 0 Sonstiges, 1 Essen, 2 Transport, 3 Unterkunft, 4 Aktivitäten,
@@ -158,7 +158,7 @@ pub struct SettlementFields {
     /// Wer gezahlt hat, sonst man selbst
     #[arg(long, value_name = "PERSON")]
     pub from: Option<String>,
-    /// JJJJ-MM-TT, sonst heute (UTC)
+    /// JJJJ-MM-TT, sonst heute
     #[arg(long, value_name = "DATUM")]
     pub date: Option<String>,
     #[arg(long, value_name = "TEXT")]

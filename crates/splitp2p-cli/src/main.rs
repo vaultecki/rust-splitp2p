@@ -8,11 +8,10 @@ use std::io::{BufRead, IsTerminal, Read, Write, stdin, stdout};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::mpsc::channel;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Parser;
 use serde_json::Value;
-use splitp2p_engine::input::{parse_amount, parse_date};
+use splitp2p_engine::input::{parse_amount, parse_date, today};
 use splitp2p_engine::{
     Command, Engine, EntryContent, Error, ExpenseInput, ExpenseView, GroupView, Network, Part,
     RecordRef, Secret, SettlementInput, Split, SplitMode, default_data_dir, preview_invite,
@@ -147,13 +146,6 @@ fn read_invite() -> Result<Secret> {
     let mut input = stdin.lock().take(10_000);
     input.read_line(&mut line).map_err(|_| text::STDIN)?;
     Ok(Secret(line))
-}
-
-fn today() -> i32 {
-    let unix = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    i32::try_from(unix.as_secs() / 86_400).unwrap_or(0)
 }
 
 /// The one id that starts with `prefix`.

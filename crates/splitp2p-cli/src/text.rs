@@ -1,6 +1,6 @@
 //! All messages, in German.
 
-use splitp2p_engine::input::format_date;
+use splitp2p_engine::input::{date_of, format_date};
 use splitp2p_engine::{Error, Event};
 
 pub const JOIN_PROMPT: &str = "Einladung einfügen und mit der Eingabetaste bestätigen:";
@@ -80,7 +80,13 @@ pub fn error(error: &Error) -> String {
         Error::WrongKind => "Der Eintrag hat eine andere Art.",
         Error::GroupFull => "Die Gruppe ist voll, sie nimmt keine neuen Einträge mehr auf.",
         Error::InvalidName => "Der Name ist leer, zu lang oder enthält Steuerzeichen.",
-        Error::InvalidCurrency => "Die Währung muss aus drei Großbuchstaben bestehen, etwa EUR.",
+        Error::InvalidCurrency => {
+            "Diese Währung gibt es nicht. Nimm einen Code nach ISO 4217, etwa EUR oder CHF."
+        }
+        Error::UnknownCurrency => {
+            "Diese Version kennt die Währung der Gruppe nicht. Bitte aktualisiere das Programm \
+             und tritt dann erneut bei."
+        }
         Error::InvalidInvite => {
             "Die Einladung ist ungültig oder unvollständig. Kopiere sie noch einmal ganz."
         }
@@ -152,7 +158,7 @@ pub fn date(days: i32) -> String {
 
 /// Date of a time in Unix milliseconds.
 pub fn day(unix_ms: i64) -> String {
-    date(i32::try_from(unix_ms / 86_400_000).unwrap_or(0))
+    date_of(unix_ms).map_or_else(|| "?".into(), date)
 }
 
 /// One line for `serve`, or `None` if it is not worth one.

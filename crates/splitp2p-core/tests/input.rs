@@ -3,7 +3,7 @@
 
 use proptest::prelude::*;
 use splitp2p_core::crypto::Currency;
-use splitp2p_core::input::{format_amount, format_date, parse_amount, parse_date};
+use splitp2p_core::input::{decimals, format_amount, format_date, parse_amount, parse_date};
 
 fn currency(code: &str) -> Currency {
     Currency::parse(code).unwrap()
@@ -59,9 +59,9 @@ fn formatting() {
         (123_456, "1234,56"),
         (-100, "-1,00"),
     ] {
-        assert_eq!(format_amount(amount, eur), text);
+        assert_eq!(format_amount(amount, eur).unwrap(), text);
     }
-    assert_eq!(format_amount(-1234, currency("KRW")), "-1234");
+    assert_eq!(format_amount(-1234, currency("KRW")).unwrap(), "-1234");
 }
 
 #[test]
@@ -99,7 +99,7 @@ proptest! {
     #[test]
     fn round_trips(amount in 1..=1_000_000_000_000u64, days in 0..=2_932_896i32) {
         for code in ["EUR", "JPY"] {
-            let text = format_amount(i128::from(amount), currency(code));
+            let text = format_amount(i128::from(amount), currency(code)).unwrap();
             if let Some(read) = parse_amount(&text, currency(code)) {
                 prop_assert_eq!(read, amount);
             } else {
@@ -113,5 +113,54 @@ proptest! {
     fn any_text(text in ".*") {
         let _ = parse_amount(&text, currency("EUR"));
         let _ = parse_date(&text);
+    }
+}
+
+/// Changing any of these would change the value of stored amounts.
+#[test]
+fn decimals_never_change() {
+    for (digits, codes) in [
+        (
+            0,
+            "BIF CLP DJF GNF ISK JPY KMF KRW PYG RWF UGX UYI VND VUV XAF XOF XPF",
+        ),
+        (3, "BHD IQD JOD KWD LYD OMR TND"),
+        (4, "CLF UYW"),
+        (
+            2,
+            "EUR USD GBP CHF CZK DKK HUF NOK PLN RON SEK TRY AED COU ZWG BOV",
+        ),
+    ] {
+        for code in codes.split(' ') {
+            assert_eq!(decimals(currency(code)), Some(digits), "{code}");
+        }
+    }
+    let letters = b'A'..=b'Z';
+    let mut count = [0; 5];
+    for a in letters.clone() {
+        for b in letters.clone() {
+            for c in letters.clone() {
+                let code = String::from_utf8(vec![a, b, c]).unwrap();
+                if let Some(digits) = decimals(currency(&code)) {
+                    count[digits] += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(count, [17, 0, 139, 7, 2]);
+}
+
+#[test]
+fn three_four_and_unknown() {
+    let (kwd, clf) = (currency("KWD"), currency("CLF"));
+    assert_eq!(parse_amount("1,5", kwd), Some(1_500));
+    assert_eq!(parse_amount("1,2345", kwd), None);
+    assert_eq!(format_amount(1_005, kwd).unwrap(), "1,005");
+    assert_eq!(parse_amount("1.2345", clf), Some(12_345));
+    assert_eq!(format_amount(-5, clf).unwrap(), "-0,0005");
+    for code in ["ZZZ", "XAU", "XXX"] {
+        assert_eq!(decimals(currency(code)), None);
+        assert_eq!(parse_amount("1", currency(code)), None);
+        assert_eq!(format_amount(1, currency(code)), None);
     }
 }
