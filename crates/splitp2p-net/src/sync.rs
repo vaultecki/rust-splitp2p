@@ -127,8 +127,12 @@ struct Claim {
 }
 
 /// One run through the summary of a peer.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Pass {
+    /// What the peer had when it last greeted.
+    digest: Hash,
+    /// The peer got something new in the meantime, perhaps on an earlier page.
+    outdated: bool,
     after: Option<RecordKey>,
     more: bool,
     entries: usize,
@@ -145,6 +149,8 @@ struct Session {
     member: Option<MemberKey>,
     next_hello: Instant,
     hello_pending: bool,
+    /// Something changed after the pending greeting was sent.
+    hello_again: bool,
     pass: Option<Pass>,
     /// Announced but not delivered in a valid form, by this peer only.
     failed: Recent<Claim>,
@@ -404,11 +410,16 @@ impl Sync {
             member: None,
             next_hello: now.mono,
             hello_pending: false,
+            hello_again: false,
             pass: None,
             failed: Recent::default(),
         });
         session.next_hello = now.mono + HELLO_INTERVAL;
-        if session.blocked || session.hello_pending {
+        if session.blocked {
+            return;
+        }
+        if session.hello_pending {
+            session.hello_again = true;
             return;
         }
         session.hello_pending = true;
@@ -644,9 +655,27 @@ impl Sync {
         let member = proof.map(|p| p.member);
         let changed = !session.active || session.member != member;
         (session.active, session.member) = (true, member);
-        let start = own != Some(digest) && session.pass.is_none();
-        if start {
-            session.pass = Some(Pass::default());
+        let mut start = false;
+        match &mut session.pass {
+            // Only a new digest counts, so two devices that never become
+            // equal do not greet endlessly.
+            Some(pass) => {
+                pass.outdated |= pass.digest != digest;
+                pass.digest = digest;
+            }
+            None if own != Some(digest) => {
+                start = true;
+                session.pass = Some(Pass {
+                    digest,
+                    outdated: false,
+                    after: None,
+                    more: false,
+                    entries: 0,
+                    wanted: Vec::new(),
+                    got_new: false,
+                });
+            }
+            None => {}
         }
         if changed {
             self.event(SyncEvent::Peers { group });
@@ -721,10 +750,12 @@ impl Sync {
         request: &Request,
         response: Option<Response>,
     ) {
+        let mut hello_again = false;
         if matches!(request, Request::Hello { .. })
             && let Some(session) = self.session(peer, group)
         {
             session.hello_pending = false;
+            hello_again = std::mem::take(&mut session.hello_again);
         }
         match (request, response) {
             (_, Some(Response::Hello { proof, digest })) => {
@@ -747,6 +778,9 @@ impl Sync {
                 }
             }
             _ => {}
+        }
+        if hello_again {
+            self.hello(store, now, peer, group);
         }
     }
 
@@ -855,11 +889,11 @@ impl Sync {
         } else if pass.more {
             Request::GetSummary { after: pass.after }
         } else {
-            let got_new = pass.got_new;
+            let again = pass.got_new || pass.outdated;
             session.pass = None;
             // Shows whether both are equal now. Only after progress, so two
             // devices that never become equal do not greet endlessly.
-            if got_new {
+            if again {
                 self.hello(store, now, peer, group);
             }
             return;

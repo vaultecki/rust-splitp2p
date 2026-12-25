@@ -613,6 +613,34 @@ fn deleting_a_group_ends_its_sync() {
     assert!(w.sent.iter().all(|s| s.from != 0 || s.group == other));
 }
 
+/// Whatever is going on at that moment: a change by another process arrives
+/// without waiting for the next regular greeting.
+#[test]
+fn changes_during_a_sync_are_not_missed() {
+    let g = group(1);
+    for (steps, other_differs) in (0..25).flat_map(|n| [(n, false), (n, true)]) {
+        let mut w = World::new(&[&[1], &[1]]);
+        w.connect(0, 1);
+        w.run();
+        if other_differs {
+            // Node 0 has to catch up, node 1 finds nothing new.
+            w.nodes[1].dev.create(g, new_expense("old"));
+            w.on(1, |s, store, now| s.recheck(store, now));
+        } else {
+            w.now.mono += Duration::from_secs(61);
+            w.on(0, |s, store, now| s.tick(store, now));
+        }
+        for _ in 0..steps {
+            w.step();
+        }
+        let record = w.nodes[0].dev.create(g, new_expense("new"));
+        w.on(0, |s, store, now| s.recheck(store, now));
+        w.run();
+        assert!(w.has(1, g, &record), "after {steps} steps, {other_differs}");
+        w.assert_equal(g);
+    }
+}
+
 #[test]
 fn a_deleted_group_can_come_back() {
     let g = group(1);
@@ -696,6 +724,14 @@ fn large_pushes_are_passed_on_in_parts() {
 }
 
 impl World {
+    /// Handles only the oldest action.
+    fn step(&mut self) {
+        let rest = self.queue.split_off(self.queue.len().min(1));
+        self.run_one();
+        // What it caused comes after everything older.
+        let caused = std::mem::replace(&mut self.queue, rest);
+        self.queue.extend(caused);
+    }
     fn run_one(&mut self) {
         let Some((i, action)) = self.queue.pop_front() else {
             return;
