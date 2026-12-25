@@ -675,12 +675,12 @@ Jeder Meilenstein endet lauffähig und mit grüner CI. Der nächste beginnt erst
 - [x] Nach dem Löschen einer Gruppe bleibt in keiner Tabelle etwas von ihr zurück, andere Gruppen sind unverändert
 
 **M3: Abgleich im WLAN** (`net`, `engine`, `cli`)
-- [ ] Zwei Prozesse mit getrenntem `--data-dir` gleichen Anlegen, Ändern und Löschen ab
-- [ ] 20.000 Einträge werden vollständig nachgeholt
-- [ ] A und C sind nie verbunden, B vermittelt: Alle drei erhalten denselben Stand
-- [ ] Ein Gerät in Gruppe X und Y gibt an ein reines Y-Gerät nichts aus X weiter
-- [ ] Jedes Fuzzing-Ziel aus §12 lief mindestens 10 Minuten ohne Absturz
-- [ ] Fremder Schlüssel, manipulierte und zu große Nachrichten ändern nichts und führen nicht zum Absturz
+- [x] Zwei Prozesse mit getrenntem `--data-dir` gleichen Anlegen, Ändern und Löschen ab
+- [x] 20.000 Einträge werden vollständig nachgeholt
+- [x] A und C sind nie verbunden, B vermittelt: Alle drei erhalten denselben Stand
+- [x] Ein Gerät in Gruppe X und Y gibt an ein reines Y-Gerät nichts aus X weiter
+- [x] Jedes Fuzzing-Ziel aus §12 lief mindestens 10 Minuten ohne Absturz
+- [x] Fremder Schlüssel, manipulierte und zu große Nachrichten ändern nichts und führen nicht zum Absturz
 - [ ] Zwei Geräte im selben WLAN finden sich über mDNS (von Hand geprüft)
 
 **M4: Oberfläche** (`app`)
