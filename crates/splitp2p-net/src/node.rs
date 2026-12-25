@@ -112,6 +112,13 @@ impl Context {
         }
     }
 
+    /// For a profile that is created while the node runs.
+    pub fn set_signer(&mut self, signer: Arc<dyn Signer>) {
+        if let Some(sync) = &mut self.sync {
+            sync.set_signer(signer);
+        }
+    }
+
     pub fn status(&self, group: GroupId) -> GroupStatus {
         self.sync
             .as_ref()
