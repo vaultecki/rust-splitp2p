@@ -624,7 +624,7 @@ Bricht eine Relay-Verbindung an der Grenze ab, verbindet sich der Client neu und
 ## 12. Qualität
 
 - `unsafe_code = "forbid"` im gesamten Workspace
-- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` und `cargo deny check` laufen in der CI auf Linux, Windows und macOS
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` und `cargo deny check` laufen in der CI auf Linux und Windows. macOS ist seit dem 25.12.2026 ausgesetzt, weil GitHub zu wenige Runner frei hatte, und MUSS vor den macOS-Paketen in M7 wieder dazukommen
 - Kein `unwrap` oder `expect` auf Daten aus Netz, Datei oder Eingabe
 - `thiserror` in Bibliotheken, `tracing` für Logs
 - Eigenschaftstests (`proptest`): Salden ergeben 0, Aufteilung ergibt den Betrag, Zusammenführen ist unabhängig von Reihenfolge und Wiederholung
@@ -643,14 +643,14 @@ Jeder Meilenstein endet lauffähig und mit grüner CI. Der nächste beginnt erst
 - [x] Alice erfasst 10,00 EUR, die Bob gezahlt hat: Das Guthaben hat Bob
 
 **M2: Speicher und Zusammenführen** (`core`)
-- [ ] Zufällige Reihenfolge und Dopplung ergeben immer dieselbe Prüfsumme
-- [ ] Mallory legt einen Eintrag mit Alices ID an: Alices Eintrag bleibt unverändert
-- [ ] Unbekannte `kind`-Werte und Felder überstehen Speichern und Weitergabe bytegleich
-- [ ] Gruppe lokal löschen und mit derselben Einladung neu hinzufügen: Nach dem Abgleich sind Einträge und Salden wie vorher. Kennt die Gruppe den eigenen `Member` mit `rev = 5`, erhält die nächste Namensänderung `rev = 6` und gewinnt überall.
-- [ ] Bobs `Member`-Fassungen 1 bis 3 treffen über verschiedene Peers, vertauscht und mehrfach ein: Es gilt immer Fassung 3. Eine von Mallory veränderte Fassung wird abgelehnt.
-- [ ] Alice ist in zwei Gruppen mit verschiedenen Namen: Umbenennen in der einen ändert die andere nicht
-- [ ] `group_members`, neu aufgebaut aus `records`, ist identisch mit dem fortgeschriebenen Stand
-- [ ] Nach dem Löschen einer Gruppe bleibt in keiner Tabelle etwas von ihr zurück, andere Gruppen sind unverändert
+- [x] Zufällige Reihenfolge und Dopplung ergeben immer dieselbe Prüfsumme
+- [x] Mallory legt einen Eintrag mit Alices ID an: Alices Eintrag bleibt unverändert
+- [x] Unbekannte `kind`-Werte und Felder überstehen Speichern und Weitergabe bytegleich
+- [x] Gruppe lokal löschen und mit derselben Einladung neu hinzufügen: Nach dem Abgleich sind Einträge und Salden wie vorher. Kennt die Gruppe den eigenen `Member` mit `rev = 5`, erhält die nächste Namensänderung `rev = 6` und gewinnt überall.
+- [x] Bobs `Member`-Fassungen 1 bis 3 treffen über verschiedene Peers, vertauscht und mehrfach ein: Es gilt immer Fassung 3. Eine von Mallory veränderte Fassung wird abgelehnt.
+- [x] Alice ist in zwei Gruppen mit verschiedenen Namen: Umbenennen in der einen ändert die andere nicht
+- [x] `group_members`, neu aufgebaut aus `records`, ist identisch mit dem fortgeschriebenen Stand
+- [x] Nach dem Löschen einer Gruppe bleibt in keiner Tabelle etwas von ihr zurück, andere Gruppen sind unverändert
 
 **M3: Abgleich im WLAN** (`net`, `engine`, `cli`)
 - [ ] Zwei Prozesse mit getrenntem `--data-dir` gleichen Anlegen, Ändern und Löschen ab
