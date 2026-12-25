@@ -64,8 +64,15 @@ impl RecordId {
 
 impl Hash {
     pub fn of(bytes: &[u8]) -> Self {
+        Self::of_parts(&[bytes])
+    }
+
+    /// Hash of all parts in a row.
+    pub(crate) fn of_parts(parts: &[&[u8]]) -> Self {
         use sha2::Digest;
-        Self(sha2::Sha256::digest(bytes).into())
+        let mut hasher = sha2::Sha256::new();
+        parts.iter().for_each(|part| hasher.update(part));
+        Self(hasher.finalize().into())
     }
 
     pub fn short(&self) -> Hash8 {

@@ -32,6 +32,14 @@ pub struct Envelope {
     pub payload: Vec<u8>,
 }
 
+impl Envelope {
+    /// Author and payload hash of an encoded envelope, without any check.
+    pub fn version_of(bytes: &[u8]) -> Option<(MemberKey, Hash)> {
+        let envelope: Self = decode_exact(bytes).ok()?;
+        Some((envelope.author, Hash::of(&envelope.payload)))
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Encode, Decode)]
 #[cbor(map)]
 pub struct RecordPayload {

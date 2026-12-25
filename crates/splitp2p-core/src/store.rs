@@ -14,7 +14,7 @@ use thiserror::Error;
 use zeroize::Zeroizing;
 
 use crate::crypto::{Currency, GroupKeys, GroupSecret, Signer};
-use crate::ids::{GroupId, Hash, MemberKey, RecordId};
+use crate::ids::{GroupId, Hash, Hash8, MemberKey, RecordId};
 use crate::invite::{Invite, InviteError};
 use crate::record::{
     CommentBody, Content, Draft, DraftContent, Envelope, ExpenseBody, MemberBody, Record,
@@ -44,6 +44,8 @@ pub enum StoreError {
     NoProfile,
     #[error("there already is a profile")]
     ProfileExists,
+    #[error("the database belongs to an observer and cannot have a profile")]
+    ObserverDatabase,
     #[error("the name must have 1 to {MAX_MEMBER_NAME} characters")]
     InvalidName,
     #[error("the signing key does not belong to the profile")]
@@ -52,6 +54,8 @@ pub enum StoreError {
     UnknownGroup,
     #[error("unknown record")]
     UnknownRecord,
+    #[error("there already is a record with this id")]
+    RecordExists,
     #[error("only the author can change a record")]
     NotAuthor,
     #[error("the record is deleted")]
@@ -171,6 +175,8 @@ struct Group {
 struct Memory {
     /// Changes when another connection commits.
     data_version: i64,
+    /// Loaded again since the last [`Store::refresh`].
+    reloaded: bool,
     profile: Option<Profile>,
     groups: BTreeMap<GroupId, Group>,
 }
@@ -312,6 +318,7 @@ impl Memory {
         }
         Ok(Self {
             data_version: data_version(tx)?,
+            reloaded: false,
             profile,
             groups,
         })
@@ -319,6 +326,11 @@ impl Memory {
 
     fn group(&self, id: GroupId) -> Result<&Group> {
         self.groups.get(&id).ok_or(StoreError::UnknownGroup)
+    }
+
+    /// Groups without a profile: this device only passes records on.
+    fn is_observer(&self) -> bool {
+        self.profile.is_none() && !self.groups.is_empty()
     }
 
     /// The own key, if `signer` may write in its name (section 4.1).
@@ -342,6 +354,7 @@ fn begin<'c>(db: &'c mut Connection, memory: &mut Memory) -> Result<Transaction<
     if data_version(&tx)? != memory.data_version {
         check_version(&tx)?;
         *memory = Memory::load(&tx)?;
+        memory.reloaded = true;
     }
     Ok(tx)
 }
@@ -373,7 +386,7 @@ impl Group {
 
         let mut state = GroupState::default();
         let mut statement = tx.prepare(
-            "SELECT author, id, kind, rev, deleted, payload_hash, payload, sig
+            "SELECT author, id, kind, rev, deleted, row_hash, payload, sig
              FROM records WHERE group_id = ?1",
         )?;
         let mut rows = statement.query([id.0])?;
@@ -405,7 +418,7 @@ struct StoredRecord {
     kind: i64,
     rev: i64,
     deleted: i64,
-    payload_hash: Vec<u8>,
+    row_hash: Vec<u8>,
     payload: Vec<u8>,
     sig: Vec<u8>,
 }
@@ -418,7 +431,7 @@ impl StoredRecord {
             kind: row.get(2)?,
             rev: row.get(3)?,
             deleted: row.get(4)?,
-            payload_hash: row.get(5)?,
+            row_hash: row.get(5)?,
             payload: row.get(6)?,
             sig: row.get(7)?,
         })
@@ -430,10 +443,11 @@ impl StoredRecord {
         Some((MemberKey(author), RecordId(id)))
     }
 
-    /// Everything but the signature, which was checked on receipt.
+    /// Everything but the signature, which was checked on receipt. The row
+    /// hash shows whether author, signature and payload are still the same.
     fn check(self, info: &GroupInfo) -> Option<Record> {
         let (author, id) = self.key()?;
-        if Hash::of(&self.payload).0[..] != self.payload_hash {
+        if row_hash(&author, &id, &self.sig, &self.payload).0[..] != self.row_hash {
             return None;
         }
         let envelope = Envelope {
@@ -448,6 +462,11 @@ impl StoredRecord {
             && i64::from(record.is_deleted()) == self.deleted;
         columns_match.then_some(record)
     }
+}
+
+/// Notices damage to the columns that the payload does not cover.
+fn row_hash(author: &MemberKey, id: &RecordId, sig: &[u8], payload: &[u8]) -> Hash {
+    Hash::of_parts(&[&author.0, &id.0, sig, payload])
 }
 
 /// `None` if a key in the table is damaged.
@@ -556,10 +575,10 @@ impl<'a> Batch<'a> {
         self.tx
             .prepare_cached(
                 "INSERT INTO records (group_id, author, id, kind, rev, deleted,
-                                      payload_hash, payload, sig, received_at)
+                                      row_hash, payload, sig, received_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
                  ON CONFLICT DO UPDATE SET kind = excluded.kind, rev = excluded.rev,
-                     deleted = excluded.deleted, payload_hash = excluded.payload_hash,
+                     deleted = excluded.deleted, row_hash = excluded.row_hash,
                      payload = excluded.payload, sig = excluded.sig,
                      received_at = excluded.received_at",
             )?
@@ -571,7 +590,13 @@ impl<'a> Batch<'a> {
                 // Validation keeps revisions below 2^63.
                 record.rev() as i64,
                 record.is_deleted(),
-                record.payload_hash().0,
+                row_hash(
+                    &record.author(),
+                    &record.id(),
+                    record.sig(),
+                    record.payload()
+                )
+                .0,
                 record.payload(),
                 record.sig(),
                 self.now,
@@ -699,8 +724,23 @@ impl Store {
         new: NewRecord,
         now: i64,
     ) -> Result<Record> {
-        let record_id = RecordId::random()?;
-        self.write_own(id, signer, now, |state, _| {
+        self.create_with_id(id, signer, RecordId::random()?, new, now)
+    }
+
+    /// Like [`Self::create`] for an id that is already in use elsewhere:
+    /// it decides who pays spare units of a split (section 8.1).
+    pub fn create_with_id(
+        &mut self,
+        id: GroupId,
+        signer: &dyn Signer,
+        record_id: RecordId,
+        new: NewRecord,
+        now: i64,
+    ) -> Result<Record> {
+        self.write_own(id, signer, now, |state, own| {
+            if state.get((own, record_id)).is_some() {
+                return Err(StoreError::RecordExists);
+            }
             let content = match new {
                 NewRecord::Expense(body) => DraftContent::Expense(body),
                 NewRecord::Settlement(body) => DraftContent::Settlement(body),
@@ -778,6 +818,27 @@ impl Store {
 
 // --- Profile and groups ---
 
+fn insert_group(tx: &Transaction<'_>, id: GroupId, invite: &Invite, now: i64) -> Result<Group> {
+    // One address per line. An address with a line break is invalid.
+    let servers = invite.servers().iter().map(String::as_str);
+    let servers: Vec<_> = servers.filter(|s| !s.contains(['\r', '\n'])).collect();
+    // A conflict means that the entry is damaged: repair it.
+    tx.execute(
+        "INSERT INTO groups (group_id, secret, currency, name, servers, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT DO UPDATE SET secret = excluded.secret, currency = excluded.currency",
+        params![
+            id.0,
+            invite.secret().as_bytes(),
+            invite.currency().as_str(),
+            invite.name(),
+            servers.join("\n"),
+            now
+        ],
+    )?;
+    Group::load(tx, id)?.ok_or(StoreError::UnknownGroup)
+}
+
 fn member_name(name: &str) -> Result<String> {
     let name = clean(name);
     if is_line(&name, MAX_MEMBER_NAME) {
@@ -800,6 +861,9 @@ impl Store {
         let tx = begin(&mut self.db, &mut self.memory)?;
         if self.memory.profile.is_some() {
             return Err(StoreError::ProfileExists);
+        }
+        if self.memory.is_observer() {
+            return Err(StoreError::ObserverDatabase);
         }
         tx.execute(
             "INSERT INTO profile (id, public_key, name) VALUES (0, ?1, ?2)",
@@ -841,11 +905,59 @@ impl Store {
         Ok(&self.memory.group(id)?.state)
     }
 
-    /// Loads changes made by another process. Returns whether there were any.
+    /// Loads changes made by another process. Returns whether there were
+    /// any since the last call. Needs no lock if there were none.
     pub fn refresh(&mut self) -> Result<bool> {
-        let before = self.memory.data_version;
-        begin(&mut self.db, &mut self.memory)?.commit()?;
-        Ok(self.memory.data_version != before)
+        if data_version(&self.db)? != self.memory.data_version {
+            begin(&mut self.db, &mut self.memory)?.commit()?;
+        }
+        // Any write may have loaded them already.
+        Ok(std::mem::take(&mut self.memory.reloaded))
+    }
+
+    /// Whether this version should be requested from another device. In a
+    /// full group only changes to known records are.
+    pub fn wants(&self, id: GroupId, key: RecordKey, rev: u64, hash: Hash8) -> Result<bool> {
+        let state = &self.memory.group(id)?.state;
+        Ok(match state.get(key) {
+            Some(record) => (rev, hash) > (record.rev(), record.payload_hash().short()),
+            None => state.damaged_rev(key).is_some() || state.rows() < self.max_records,
+        })
+    }
+
+    pub fn setting(&self, key: &str) -> Result<Option<String>> {
+        let query = "SELECT value FROM settings WHERE key = ?1";
+        Ok(self.db.query_row(query, [key], |r| r.get(0)).optional()?)
+    }
+
+    pub fn set_setting(&mut self, key: &str, value: &str) -> Result<()> {
+        self.db.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT DO UPDATE SET value = excluded.value",
+            [key, value],
+        )?;
+        Ok(())
+    }
+
+    /// The database holds groups, but no profile (section 11.2).
+    pub fn is_observer(&self) -> bool {
+        self.memory.is_observer()
+    }
+
+    /// Adds the group without becoming a member.
+    pub fn join_as_observer(&mut self, invite: &Invite, now: i64) -> Result<Joined> {
+        let id = invite.group_id();
+        let tx = begin(&mut self.db, &mut self.memory)?;
+        if self.memory.profile.is_some() {
+            return Err(StoreError::ProfileExists);
+        }
+        if self.memory.groups.contains_key(&id) {
+            return Ok(Joined { id, created: false });
+        }
+        let group = insert_group(&tx, id, invite, now)?;
+        tx.commit()?;
+        self.memory.groups.insert(id, group);
+        Ok(Joined { id, created: true })
     }
 
     pub fn create_group(
@@ -862,32 +974,13 @@ impl Store {
 
     /// Adds the group and the own member record in one transaction.
     pub fn join(&mut self, signer: &dyn Signer, invite: &Invite, now: i64) -> Result<Joined> {
-        let id = GroupKeys::derive(invite.secret(), invite.currency())
-            .scope()
-            .id;
+        let id = invite.group_id();
         let tx = begin(&mut self.db, &mut self.memory)?;
         let own = self.memory.own_key(signer)?;
         if self.memory.groups.contains_key(&id) {
             return Ok(Joined { id, created: false });
         }
-        // One address per line. An address with a line break is invalid.
-        let servers = invite.servers().iter().map(String::as_str);
-        let servers: Vec<_> = servers.filter(|s| !s.contains(['\r', '\n'])).collect();
-        // A conflict means that the entry is damaged: repair it.
-        tx.execute(
-            "INSERT INTO groups (group_id, secret, currency, name, servers, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
-             ON CONFLICT DO UPDATE SET secret = excluded.secret, currency = excluded.currency",
-            params![
-                id.0,
-                invite.secret().as_bytes(),
-                invite.currency().as_str(),
-                invite.name(),
-                servers.join("\n"),
-                now
-            ],
-        )?;
-        let mut group = Group::load(&tx, id)?.ok_or(StoreError::UnknownGroup)?;
+        let mut group = insert_group(&tx, id, invite, now)?;
         if group.state.get((own, RecordId::MEMBER)).is_none() {
             let name = self.memory.profile.as_ref().map_or("", |p| &p.name);
             let draft = member_draft(&group.state, own, name, now)?;
@@ -969,6 +1062,10 @@ mod tests {
         }
     }
 
+    fn foreign_key() -> MemberKey {
+        MemberKey(KeyPair::from_seed([2; 32]).public_key())
+    }
+
     /// At the limit nothing new is added, but known records still change.
     /// A small limit stands in for the 50,000 of the specification.
     #[test]
@@ -1009,6 +1106,11 @@ mod tests {
         let refused = store.create(id, &key, new(6), 0);
         assert!(matches!(refused, Err(StoreError::GroupFull)));
         assert_eq!(store.state(id).unwrap().rows(), 3);
+        // Requesting unknown records again and again would be pointless.
+        let bob = foreign_key();
+        let wants = |n| store.wants(id, (bob, RecordId([n; 16])), 9, Hash8([0; 8]));
+        assert!(wants(1).unwrap());
+        assert!(!wants(2).unwrap());
 
         let own = (own.author(), own.id());
         let change = Change::Settlement(settlement(7));

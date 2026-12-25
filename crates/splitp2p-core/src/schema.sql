@@ -19,7 +19,7 @@ CREATE TABLE records (
   group_id BLOB NOT NULL REFERENCES groups ON DELETE CASCADE,
   author BLOB NOT NULL, id BLOB NOT NULL,
   kind INTEGER NOT NULL, rev INTEGER NOT NULL, deleted INTEGER NOT NULL,
-  payload_hash BLOB NOT NULL, payload BLOB NOT NULL, sig BLOB NOT NULL,
+  row_hash BLOB NOT NULL, payload BLOB NOT NULL, sig BLOB NOT NULL,
   received_at INTEGER NOT NULL,
   PRIMARY KEY (group_id, author, id)
 ) STRICT, WITHOUT ROWID;

@@ -1,0 +1,39 @@
+[package]
+name = "splitp2p-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+# Not part of the workspace, because it needs nightly Rust. Run for example
+# `cargo +nightly fuzz run envelope -- -max_total_time=600`
+[workspace]
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+base64 = "0.23"
+libfuzzer-sys = "0.4"
+minicbor = { version = "2", features = ["std", "derive"] }
+splitp2p-core = { path = "../crates/splitp2p-core" }
+
+[[bin]]
+name = "envelope"
+path = "fuzz_targets/envelope.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "invite"
+path = "fuzz_targets/invite.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "message"
+path = "fuzz_targets/message.rs"
+test = false
+doc = false
+bench = false

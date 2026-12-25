@@ -210,3 +210,53 @@ fn deleting_a_group_leaves_no_trace() {
     let reopened = Store::open(&path).unwrap();
     assert_eq!(reopened.state(kept).unwrap().digest(), digest);
 }
+
+/// Section 11.2: observers have neither profile nor member record, and a
+/// database belongs either to a member or to an observer.
+#[test]
+fn observers() {
+    let mut member = Device::joined(alice(), "Alice");
+    member.create(scope().id, NewRecord::Expense(expense()));
+    let refused = member.store.join_as_observer(&invite_named(5, "x"), 0);
+    assert!(matches!(refused, Err(StoreError::ProfileExists)));
+
+    let mut store = Store::open_in_memory().unwrap();
+    assert!(!store.is_observer());
+    let joined = store.join_as_observer(&invite(), 0).unwrap();
+    assert!(joined.created && store.is_observer());
+    assert!(!store.join_as_observer(&invite(), 0).unwrap().created);
+    assert_eq!(store.state(joined.id).unwrap().records().count(), 0);
+    let refused = store.create_profile(&bob(), "Bob");
+    assert!(matches!(refused, Err(StoreError::ObserverDatabase)));
+
+    let list = member.envelopes(joined.id);
+    store.receive(joined.id, &list, 0).unwrap();
+    assert_eq!(
+        store.state(joined.id).unwrap().digest(),
+        member.digest(joined.id)
+    );
+    let refused = store.create(joined.id, &bob(), NewRecord::Expense(expense()), 0);
+    assert!(matches!(refused, Err(StoreError::NoProfile)));
+    store.delete_group(joined.id).unwrap();
+    store.create_profile(&bob(), "Bob").unwrap();
+}
+
+/// What to request from another device (sections 5.6 and 6.3).
+#[test]
+fn wanted_versions() {
+    let group = scope().id;
+    let mut dev = Device::joined(alice(), "Alice");
+    let record = signed_member(&bob(), 2, "Bob");
+    let key = (record.author(), record.id());
+    let hash = record.payload_hash().short();
+    let wants = |dev: &Device, rev, hash| dev.store.wants(group, key, rev, hash).unwrap();
+    assert!(wants(&dev, 1, hash));
+    dev.receive_one(group, record.to_envelope());
+    let (mut less, mut more) = (hash, hash);
+    less.0[7] = less.0[7].wrapping_sub(1);
+    more.0[0] = more.0[0].saturating_add(1);
+    assert!(!wants(&dev, 2, hash));
+    assert!(!wants(&dev, 1, more));
+    assert!(wants(&dev, 2, more) || more == hash);
+    assert!(wants(&dev, 3, less));
+}
