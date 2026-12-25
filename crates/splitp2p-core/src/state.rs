@@ -3,6 +3,7 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
+use std::ops::Bound;
 
 use crate::balance::{Balances, balances};
 use crate::digest::{DigestEntry, digest};
@@ -47,6 +48,14 @@ impl GroupState {
     /// All records including deleted and unknown ones, sorted by key.
     pub fn records(&self) -> impl Iterator<Item = &Record> {
         self.records.values()
+    }
+
+    /// The records after `key`, in the same order.
+    pub fn records_after(&self, key: Option<RecordKey>) -> impl Iterator<Item = &Record> {
+        let start = key.map_or(Bound::Unbounded, Bound::Excluded);
+        self.records
+            .range((start, Bound::Unbounded))
+            .map(|(_, r)| r)
     }
 
     pub fn get(&self, key: RecordKey) -> Option<&Record> {

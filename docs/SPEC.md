@@ -1,6 +1,6 @@
 # SplitP2P in Rust: Spezifikation
 
-Version 1.8, Stand 25.12.2026. Vorlage war `vaultecki/py-splitp2p`, Commit `eec7f35`. Die Trennung von Profil, Gruppen und Mitgliedern folgt `vaultecki/android-splitp2p`, Commit `4a501ab`.
+Version 1.9, Stand 25.12.2026. Vorlage war `vaultecki/py-splitp2p`, Commit `eec7f35`. Die Trennung von Profil, Gruppen und Mitgliedern folgt `vaultecki/android-splitp2p`, Commit `4a501ab`.
 
 SplitP2P teilt gemeinsame Ausgaben einer Gruppe auf, ohne zentralen Server für die Daten. Jedes Gerät hält den vollständigen Stand der Gruppe und gleicht ihn verschlüsselt mit den anderen Geräten ab.
 
@@ -62,7 +62,9 @@ Beim ersten Start entstehen zwei unabhängige Ed25519-Schlüssel:
 - `identity_key`: signiert Einträge. Sein öffentlicher Teil ist die Mitglieds-ID.
 - `network_key`: libp2p-Identität. Er bleibt über Neustarts gleich.
 
-Beide SOLLEN im Schlüsselbund des Betriebssystems liegen (`keyring`). Fehlt dieser, werden sie in einer Datei mit Rechten `0600` gespeichert, und die Einstellungen zeigen einen Hinweis. Der Kern signiert nur über ein Trait und verlangt nie den privaten Schlüssel selbst:
+Beide SOLLEN im Schlüsselbund des Betriebssystems liegen (`keyring`). Fehlt dieser, werden sie in einer Datei mit Rechten `0600` gespeichert, und die Einstellungen zeigen einen Hinweis. Der Schlüsselbund gilt für den ganzen Rechner. Mit `--data-dir` liegen die Schlüssel deshalb immer als Dateien (`0600`) in diesem Ordner, sonst hätten zwei Instanzen dieselbe Identität. Bis M4 gibt es nur die Dateien.
+
+Der Kern signiert nur über ein Trait und verlangt nie den privaten Schlüssel selbst:
 
 ```rust
 trait Signer: Send + Sync {
@@ -73,7 +75,7 @@ trait Signer: Send + Sync {
 
 So kann Android später den Hardware-Keystore verwenden. Der öffentliche Schlüssel ist immer in roher Form mit 32 Bytes anzugeben, nicht in der X.509-Kodierung, die Android liefert.
 
-Passt der Schlüssel im Schlüsselbund nicht zum gespeicherten Profil oder fehlt er, startet die App nur lesend und erklärt das Problem. Eine neue Identität entsteht erst nach ausdrücklicher Bestätigung und mit dem Hinweis, dass frühere Einträge danach nicht mehr änderbar sind.
+Passt der gespeicherte Schlüssel nicht zum Profil oder fehlt er, startet die App nur lesend und erklärt das Problem. Sie legt dann keinen neuen Identitätsschlüssel an. Eine neue Identität entsteht erst nach ausdrücklicher Bestätigung und mit dem Hinweis, dass frühere Einträge danach nicht mehr änderbar sind.
 
 Geheimnisse dürfen nie in Logs oder `Debug`-Ausgaben erscheinen.
 
@@ -277,7 +279,12 @@ Verweist ein Eintrag auf unbekannte Mitglieder oder Ziele, wird er **angenommen*
 
 Eine Gruppe nimmt höchstens 50.000 Einträge auf. Das ist reiner Schutz vor Überlastung und nicht Teil der Prüfung: Ist die Grenze erreicht, werden neue Einträge nicht mehr aufgenommen, auch keine eigenen. Das ist ein eigenes Ergebnis („Gruppe voll“) und keine Ablehnung: Der Eintrag ist gültig, es fehlt nur der Platz. Änderungen und Löschungen bereits gespeicherter Einträge werden immer angenommen. Die App zeigt eine Warnung, dass der Abgleich unvollständig ist.
 
-Abgelehnte Fassungen werden für die laufende Sitzung mit Schlüssel und Hash gemerkt und nicht erneut angefordert.
+Abgelehnte Fassungen werden für die laufende Sitzung gemerkt und nicht erneut angefordert:
+
+- **Für die ganze Gruppe**, wenn die Signatur gültig ist, der Inhalt die Prüfung aber nicht besteht. Gemerkt werden Autor und Hash. So kann niemand Einträge anderer sperren lassen.
+- **Nur für den Peer, der sie geliefert hat**, bei Fehlern an Envelope oder Signatur und wenn er eine angekündigte Fassung nicht liefert. Von anderen Peers wird dieselbe Fassung weiter angefordert.
+
+Beide Listen sind auf 10.000 Fassungen begrenzt, die ältesten fallen heraus.
 
 ### 5.7 Reihenfolge in der Anzeige
 
@@ -308,8 +315,10 @@ Es gibt bewusst **kein GossipSub**. Gruppen sind klein, jedes Gerät verbindet s
 1. Nach dem Verbindungsaufbau schicken beide Seiten für jede eigene Gruppe `Hello`.
 2. Unterscheiden sich die Prüfsummen, holt jede Seite selbst, was ihr fehlt.
 3. Neue lokale Einträge gehen sofort per `PushRecords` an alle verbundenen Gruppengeräte.
-4. Was neu angenommen wurde, wird an alle anderen verbundenen Gruppengeräte weitergegeben, außer an den Absender. Bereits Bekanntes wird nicht weitergegeben, deshalb endet die Verteilung von selbst.
+4. Was neu angenommen wurde, wird an alle anderen verbundenen Gruppengeräte weitergegeben, außer an den Absender. Neu angenommen heißt „neu“ oder „ersetzt“ (§5.3). Alles andere wird nicht weitergegeben, deshalb endet die Verteilung von selbst.
 5. Alle 60 Sekunden wiederholt jede Seite `Hello`. Das heilt verlorene Pushes.
+6. Ist die Gruppe voll (§5.6), werden unbekannte Einträge nicht mehr angefordert, Änderungen an bekannten schon.
+7. Ein laufender Knoten prüft jede Sekunde ohne Schreibsperre, ob ein anderer Prozess die Datenbank geändert hat. Wenn ja, lädt er neu und schickt sofort `Hello` an alle verbundenen Geräte der betroffenen Gruppen. Den Rest holen sie sich selbst. Wurde eine Gruppe gelöscht, endet ihr Abgleich.
 
 ### 6.2 Prüfsumme
 
@@ -410,7 +419,7 @@ Die Netzwerkschicht meldet je Gruppe: `Offline`, `Searching`, `Connected { direc
 
 ### 7.5 Rahmen und Verschlüsselung
 
-Protokoll `/splitp2p/sync/2` über `request_response` mit eigenem Codec: `u32` Länge big-endian, dann Bytes. Höchstens 4 MiB je Nachricht, größere werden vor dem Lesen abgelehnt.
+Protokoll `/splitp2p/sync/2` über `request_response` mit eigenem Codec: `u32` Länge big-endian, dann Bytes. Höchstens 4 MiB je Nachricht. Die Länge wird geprüft, bevor Speicher reserviert oder gelesen wird. Verbindungen und gleichzeitige Anfragen je Peer sind begrenzt.
 
 ```
 nachricht = nonce (24) || XChaCha20-Poly1305(message_key, nonce, cbor, aad)
@@ -426,7 +435,7 @@ Der Empfänger probiert die Schlüssel seiner Gruppen durch. Passt keiner, schli
 
 ### 7.6 Anhänge
 
-- Übertragung über `GetBlob` in Stücken bis 256 KiB, fortsetzbar über `offset`
+- Übertragung über `GetBlob` in Stücken bis 256 KiB, fortsetzbar über `offset`. Bis M6 ist die Antwort immer `NotFound`
 - Ein Gerät liefert eine Datei nur, wenn ein nicht gelöschter Eintrag **derselben Gruppe** sie nennt
 - Ziel ist erst eine temporäre Datei. Nach geprüfter Größe und geprüftem SHA-256 wird sie atomar umbenannt
 - Automatischer Download bei Direktverbindung; über ein eigenes Relay bis 1 MiB, darüber auf Klick; über öffentliche Relays gar nicht
@@ -492,7 +501,8 @@ CREATE TABLE records (                         -- alle signierten Einträge im O
   group_id BLOB NOT NULL REFERENCES groups ON DELETE CASCADE,
   author BLOB NOT NULL, id BLOB NOT NULL,
   kind INTEGER NOT NULL, rev INTEGER NOT NULL, deleted INTEGER NOT NULL,
-  payload_hash BLOB NOT NULL, payload BLOB NOT NULL, sig BLOB NOT NULL,
+  row_hash BLOB NOT NULL,      -- SHA-256(author || id || sig || payload)
+  payload BLOB NOT NULL, sig BLOB NOT NULL,
   received_at INTEGER NOT NULL,
   PRIMARY KEY (group_id, author, id)
 ) STRICT, WITHOUT ROWID;
@@ -514,7 +524,7 @@ CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
 - `records` ist die einzige Quelle für synchronisierte Daten. `group_members` wird in derselben Transaktion fortgeschrieben und nie direkt geändert. Es lässt sich jederzeit aus `records` neu aufbauen; ein Test vergleicht beides.
 - Ausgaben, Zahlungen und Kommentare haben keine eigenen Tabellen. Ihr Stand wird beim Öffnen aus `records` in den Speicher geladen und danach fortgeschrieben.
 - Vergleichen und Schreiben eines Eintrags passieren in einer Transaktion. Der Stand im Speicher ändert sich erst nach erfolgreichem Commit. Hat ein anderer Prozess dieselbe Datenbank geändert, wird der Stand vor dem Vergleichen neu geladen.
-- Beim Laden wird die Signatur nicht erneut geprüft, denn das geschah schon beim Empfang. Alles andere aus §5.6 wird geprüft, dazu `payload_hash` gegen das neu berechnete `SHA-256(payload)` und die Spalten gegen den Inhalt. Ein beschädigter Eintrag verhindert das Öffnen der Gruppe nicht: Er wird protokolliert, zählt weder in Salden noch in der Prüfsumme und darf durch jede gültige Fassung ersetzt werden. So holt der Abgleich ihn zurück.
+- Beim Laden wird die Signatur nicht erneut geprüft, denn das geschah schon beim Empfang. Alles andere aus §5.6 wird geprüft, dazu `row_hash` und die übrigen Spalten gegen den Inhalt. `row_hash` erkennt auch Schäden an `author` und `sig`, die nicht im `payload` stehen. `SHA-256(payload)` wird beim Laden neu berechnet und nicht gespeichert. Ein beschädigter Eintrag verhindert das Öffnen der Gruppe nicht: Er wird protokolliert, zählt weder in Salden noch in der Prüfsumme und darf durch jede gültige Fassung ersetzt werden. So holt der Abgleich ihn zurück.
 - Ist `user_version` neuer als die App, wird die Datenbank weder geöffnet noch verändert.
 - Die Datenbank enthält Gruppengeheimnisse. Unter Unix hat sie die Rechte `0600`, ebenso die WAL- und die SHM-Datei.
 - `secure_delete` ist eingeschaltet, und nach dem Löschen einer Gruppe wird das WAL geleert. Auf SSDs und Dateisystemen mit Kopien (Snapshots, Copy-on-Write) garantiert das kein endgültiges Löschen.
@@ -600,6 +610,10 @@ Geprüfter Stand am 24.12.2026: `libp2p 0.57`, `minicbor 2`, `ed25519-dalek 3`, 
 
 Die CLI kann Gruppen anlegen und beitreten, Ausgaben und Zahlungen erfassen, Einträge und Salden ausgeben (`--json`) und mit `serve` dauerhaft laufen. `serve --observer` speichert und verteilt Einträge, ohne selbst Mitglied zu sein. Läuft er auf einem Raspberry Pi, erreichen Änderungen auch Geräte, die nie gleichzeitig online sind. Er besitzt das Gruppengeheimnis und gehört deshalb nur auf ein vertrauenswürdiges Gerät.
 
+- Ein Datenordner gehört entweder einem Mitglied oder einem Beobachter. Mit Profil wird `--observer` abgelehnt, und in einem Ordner mit Beobachter-Gruppen lässt sich kein Profil anlegen. Beobachter treten ohne Profil und ohne Mitgliedseintrag bei.
+- Einladungen liest die CLI von der Standardeingabe, nie als Argument. Sonst stünde das Gruppengeheimnis in der Prozessliste und im Verlauf der Shell.
+- Die übrigen Befehle dürfen laufen, während `serve` auf demselben Ordner läuft. Ein zweites `serve` auf demselben Ordner wird abgelehnt.
+
 ### 11.3 Server
 
 Optional, für zuverlässigere Verbindungen und Anhänge über Relay.
@@ -624,10 +638,11 @@ Bricht eine Relay-Verbindung an der Grenze ab, verbindet sich der Client neu und
 ## 12. Qualität
 
 - `unsafe_code = "forbid"` im gesamten Workspace
-- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` und `cargo deny check` laufen in der CI auf Linux und Windows. macOS ist seit dem 25.12.2026 ausgesetzt, weil GitHub zu wenige Runner frei hatte, und MUSS vor den macOS-Paketen in M7 wieder dazukommen
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` und `cargo deny check` laufen in der CI auf Linux und Windows. macOS läuft als eigener Workflow einmal pro Woche und von Hand, ohne Pull Requests zu blockieren, weil GitHub zu wenige Runner frei hat. Vor den macOS-Paketen in M7 MUSS er grün sein
 - Kein `unwrap` oder `expect` auf Daten aus Netz, Datei oder Eingabe
 - `thiserror` in Bibliotheken, `tracing` für Logs
 - Eigenschaftstests (`proptest`): Salden ergeben 0, Aufteilung ergibt den Betrag, Zusammenführen ist unabhängig von Reihenfolge und Wiederholung
+- Netzwerktests warten auf Ereignisse mit Zeitlimit, nie mit festen Pausen. Sie verbinden sich über feste Adressen. mDNS prüft ein mit `#[ignore]` markierter Test, der nur lokal läuft
 - Fuzzing mit `cargo-fuzz` für Envelope, Einladung und Nachrichten, ab M3 als eigenes Verzeichnis außerhalb des Workspace, da es Nightly braucht
 - GitHub Actions von Drittanbietern sind auf einen Commit-Hash festgelegt, der `GITHUB_TOKEN` hat nur Leserechte
 
@@ -659,6 +674,7 @@ Jeder Meilenstein endet lauffähig und mit grüner CI. Der nächste beginnt erst
 - [ ] Ein Gerät in Gruppe X und Y gibt an ein reines Y-Gerät nichts aus X weiter
 - [ ] Jedes Fuzzing-Ziel aus §12 lief mindestens 10 Minuten ohne Absturz
 - [ ] Fremder Schlüssel, manipulierte und zu große Nachrichten ändern nichts und führen nicht zum Absturz
+- [ ] Zwei Geräte im selben WLAN finden sich über mDNS (von Hand geprüft)
 
 **M4: Oberfläche** (`app`)
 - [ ] Anlegen, Einladen, Beitreten, Erfassen, Ändern, Löschen, Kommentieren und Ausgleichen funktionieren zwischen zwei Geräten

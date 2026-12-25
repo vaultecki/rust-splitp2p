@@ -7,6 +7,7 @@ pub mod balance;
 pub mod crypto;
 pub mod digest;
 pub mod ids;
+pub mod input;
 pub mod invite;
 pub mod message;
 pub mod record;

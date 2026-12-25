@@ -345,9 +345,10 @@ fn damaged_records_are_skipped_and_replaced() {
     let group = scope().id;
     for damage in [
         "payload = zeroblob(length(payload))",
-        "payload_hash = zeroblob(32)",
-        "payload_hash = x'00'",
+        "row_hash = zeroblob(32)",
+        "row_hash = x'00'",
         "sig = x'00'",
+        "sig = zeroblob(64)",
         "rev = 7",
         "rev = -1",
         "kind = 3",
@@ -413,6 +414,57 @@ fn records_under_a_wrong_key_are_damaged() {
         assert_eq!((state.damaged(), state.records().count()), (1, 1));
         assert!(state.balances().is_empty());
     }
+}
+
+/// The author is not part of the payload, so only the row hash shows this.
+/// Without it Bob's expense would count for a stranger and then twice.
+#[test]
+fn damaged_author_is_noticed() {
+    let group = scope().id;
+    let dir = TempDir::new().unwrap();
+    let (mut dev, path) = on_disk(&dir);
+    let envelope = signed(&bob(), ID, 5, DraftContent::Expense(expense())).to_envelope();
+    dev.receive_one(group, envelope.clone());
+    let digest = dev.digest(group);
+    drop(dev);
+    sql(
+        &path,
+        "UPDATE records SET author = zeroblob(32) WHERE rev = 5",
+    );
+    let mut dev = Device {
+        key: alice(),
+        store: Store::open(&path).unwrap(),
+    };
+    let state = dev.store.state(group).unwrap();
+    assert_eq!((state.damaged(), state.records().count()), (1, 1));
+    assert_eq!(dev.receive_one(group, envelope), M::New);
+    assert_eq!(dev.digest(group), digest);
+    assert_eq!(
+        dev.store.state(group).unwrap().balances()[&key(&bob())],
+        667
+    );
+}
+
+/// Looking for changes must not need a lock that another program holds.
+#[test]
+fn refresh_does_not_wait_for_a_writer() {
+    let dir = TempDir::new().unwrap();
+    let (mut dev, path) = on_disk(&dir);
+    let writer = Connection::open(&path).unwrap();
+    writer.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert!(!dev.store.refresh().unwrap());
+    writer.execute_batch("DELETE FROM groups; COMMIT").unwrap();
+    assert!(dev.store.refresh().unwrap());
+    assert_eq!(dev.store.groups().count(), 0);
+}
+
+#[test]
+fn settings() {
+    let mut store = Store::open_in_memory().unwrap();
+    assert_eq!(store.setting("port").unwrap(), None);
+    store.set_setting("port", "1").unwrap();
+    store.set_setting("port", "2").unwrap();
+    assert_eq!(store.setting("port").unwrap().as_deref(), Some("2"));
 }
 
 /// The own member record can be renewed even while it is damaged.

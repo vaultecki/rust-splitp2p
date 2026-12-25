@@ -7,8 +7,8 @@ use minicbor::{Decode, Encode};
 use thiserror::Error;
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::crypto::{Currency, GroupSecret};
-use crate::ids::Hash;
+use crate::crypto::{Currency, GroupKeys, GroupSecret};
+use crate::ids::{GroupId, Hash};
 use crate::text::{clean, is_line};
 use crate::wire::{decode_exact, encode};
 
@@ -145,6 +145,10 @@ impl Invite {
         Zeroizing::new([PREFIX, encoded.as_str()].concat())
     }
 
+    /// The group this invitation leads to.
+    pub fn group_id(&self) -> GroupId {
+        GroupKeys::derive(&self.secret, self.currency).scope().id
+    }
     pub fn secret(&self) -> &GroupSecret {
         &self.secret
     }

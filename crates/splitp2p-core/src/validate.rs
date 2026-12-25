@@ -23,8 +23,8 @@ pub const MAX_SHARES: usize = 100;
 pub const PERCENT_TOTAL: u64 = 10_000;
 pub(crate) const MAX_REV: u64 = (1 << 63) - 1;
 const TIMESTAMPS: RangeInclusive<i64> = 0..=253_402_300_799_999;
-const AMOUNTS: RangeInclusive<u64> = 1..=1_000_000_000_000;
-const DATES: RangeInclusive<i32> = 0..=2_932_896;
+pub(crate) const AMOUNTS: RangeInclusive<u64> = 1..=1_000_000_000_000;
+pub(crate) const DATES: RangeInclusive<i32> = 0..=2_932_896;
 pub(crate) const MAX_ORDER: u32 = 1_000_000;
 const ORDERS: RangeInclusive<u32> = 1..=MAX_ORDER;
 pub(crate) const MAX_MEMBER_NAME: usize = 40;
@@ -91,6 +91,17 @@ pub enum ValidationError {
     BodyMalformed,
     #[error("the content breaks a limit: {0:?}")]
     Limit(Field),
+}
+
+impl ValidationError {
+    /// The author really signed this version. Such a version is invalid no
+    /// matter who delivers it; all other errors may be the messenger's fault.
+    pub fn is_signed(self) -> bool {
+        !matches!(
+            self,
+            Self::PayloadTooLarge | Self::EnvelopeMalformed | Self::BadSignature
+        )
+    }
 }
 
 use ValidationError as E;
