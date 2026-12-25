@@ -51,7 +51,7 @@ pub(crate) fn run(context: &mut Context, shared: &Shared, command: Command) -> R
             let key = signer(context, shared)?;
             let currency = Currency::parse(&currency)?;
             let store = &mut context.store;
-            let id = match store.create_group(&*key, &name, currency, vec![], now) {
+            let id = match store.create_group(&*key, &name, currency, now) {
                 // Only the name comes from the user.
                 Err(StoreError::Invite(_)) => return Err(Error::InvalidName),
                 Err(StoreError::UnknownCurrency) => return Err(Error::InvalidCurrency),

@@ -110,7 +110,6 @@ pub struct GroupInfo {
     secret: GroupSecret,
     keys: GroupKeys,
     name: String,
-    servers: Vec<String>,
     created_at: i64,
 }
 
@@ -128,15 +127,11 @@ impl GroupInfo {
     pub fn name(&self) -> &str {
         &self.name
     }
-    pub fn servers(&self) -> &[String] {
-        &self.servers
-    }
     pub fn created_at(&self) -> i64 {
         self.created_at
     }
     pub fn invite(&self) -> std::result::Result<Invite, InviteError> {
-        let (secret, servers) = (self.secret.clone(), self.servers.clone());
-        Invite::new(secret, self.currency(), &self.name, servers)
+        Invite::new(self.secret.clone(), self.currency(), &self.name)
     }
 }
 
@@ -365,20 +360,19 @@ fn begin<'c>(db: &'c mut Connection, memory: &mut Memory) -> Result<Transaction<
 impl Group {
     /// `None` if the entry in `groups` is damaged.
     fn load(tx: &Transaction<'_>, id: GroupId) -> Result<Option<Self>> {
-        let query = "SELECT secret, currency, name, servers, created_at
+        let query = "SELECT secret, currency, name, created_at
                      FROM groups WHERE group_id = ?1";
         let info = tx.query_row(query, [id.0], |r| {
             let secret = Zeroizing::new(r.get::<_, Vec<u8>>(0)?);
             let secret = <[u8; 32]>::try_from(secret.as_slice()).ok();
             let currency = Currency::parse(&r.get::<_, String>(1)?).ok();
-            let (name, servers, created_at) = (r.get(2)?, r.get::<_, String>(3)?, r.get(4)?);
+            let (name, created_at) = (r.get(2)?, r.get(3)?);
             Ok(secret.zip(currency).map(|(secret, currency)| {
                 let secret = GroupSecret::from_bytes(secret);
                 GroupInfo {
                     keys: GroupKeys::derive(&secret, currency),
                     secret,
                     name,
-                    servers: servers.lines().map(str::to_owned).collect(),
                     created_at,
                 }
             }))
@@ -826,20 +820,16 @@ fn insert_group(tx: &Transaction<'_>, id: GroupId, invite: &Invite, now: i64) ->
     if decimals(invite.currency()).is_none() {
         return Err(StoreError::UnknownCurrency);
     }
-    // One address per line. An address with a line break is invalid.
-    let servers = invite.servers().iter().map(String::as_str);
-    let servers: Vec<_> = servers.filter(|s| !s.contains(['\r', '\n'])).collect();
     // A conflict means that the entry is damaged: repair it.
     tx.execute(
-        "INSERT INTO groups (group_id, secret, currency, name, servers, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+        "INSERT INTO groups (group_id, secret, currency, name, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)
          ON CONFLICT DO UPDATE SET secret = excluded.secret, currency = excluded.currency",
         params![
             id.0,
             invite.secret().as_bytes(),
             invite.currency().as_str(),
             invite.name(),
-            servers.join("\n"),
             now
         ],
     )?;
@@ -972,10 +962,9 @@ impl Store {
         signer: &dyn Signer,
         name: &str,
         currency: Currency,
-        servers: Vec<String>,
         now: i64,
     ) -> Result<GroupId> {
-        let invite = Invite::new(GroupSecret::generate()?, currency, name, servers)?;
+        let invite = Invite::new(GroupSecret::generate()?, currency, name)?;
         Ok(self.join(signer, &invite, now)?.id)
     }
 
@@ -1010,7 +999,7 @@ impl Store {
         let info = &mut group.ok_or(StoreError::UnknownGroup)?.info;
         // Same rules as in an invitation, where the name ends up.
         let secret = info.secret.clone();
-        let checked = Invite::new(secret, info.currency(), name, vec![])?;
+        let checked = Invite::new(secret, info.currency(), name)?;
         let name = checked.name().to_owned();
         let update = "UPDATE groups SET name = ?2 WHERE group_id = ?1";
         tx.execute(update, params![id.0, name])?;
@@ -1082,7 +1071,7 @@ mod tests {
         let mut store = Store::open_in_memory().unwrap();
         store.create_profile(&key, "Alice").unwrap();
         let eur = Currency::parse("EUR").unwrap();
-        let id = store.create_group(&key, "x", eur, vec![], 0).unwrap();
+        let id = store.create_group(&key, "x", eur, 0).unwrap();
         store.max_records = 3;
         let new = |amount| NewRecord::Settlement(settlement(amount));
         let mut foreign = Vec::new();

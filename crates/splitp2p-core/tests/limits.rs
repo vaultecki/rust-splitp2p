@@ -588,12 +588,11 @@ fn file_names() {
 
 // --- Invitations, section 10.1 ---
 
-fn invite(name: &str, servers: Vec<String>) -> Result<Invite, InviteError> {
+fn invite(name: &str) -> Result<Invite, InviteError> {
     Invite::new(
         GroupSecret::from_bytes([7; 32]),
         Currency::parse("EUR").unwrap(),
         name,
-        servers,
     )
 }
 fn uri_of(cbor: &[u8]) -> String {
@@ -605,16 +604,12 @@ fn uri_of(cbor: &[u8]) -> String {
     format!("splitp2p://join/{text}")
 }
 /// Invitation with free text fields and an unknown field of `padding` bytes.
-fn invite_cbor(currency: &str, name: &str, servers: &[&str], padding: Option<usize>) -> Vec<u8> {
+fn invite_cbor(currency: &str, name: &str, padding: Option<usize>) -> Vec<u8> {
     let mut e = Encoder::new(Vec::new());
-    e.map(4 + u64::from(padding.is_some())).unwrap();
+    e.map(3 + u64::from(padding.is_some())).unwrap();
     e.u8(0).unwrap().bytes(&[7; 32]).unwrap();
     e.u8(1).unwrap().str(currency).unwrap();
     e.u8(2).unwrap().str(name).unwrap();
-    e.u8(3).unwrap().array(servers.len() as u64).unwrap();
-    for s in servers {
-        e.str(s).unwrap();
-    }
     if let Some(n) = padding {
         e.u8(9).unwrap().bytes(&vec![0; n]).unwrap();
     }
@@ -623,37 +618,20 @@ fn invite_cbor(currency: &str, name: &str, servers: &[&str], padding: Option<usi
 
 #[test]
 fn invite_fields() {
-    let read = |c: &str, n: &str, s: &[&str]| {
-        Invite::parse(&uri_of(&invite_cbor(c, n, s, None))).map(|_| ())
-    };
-    assert_eq!(read("EUR", &text(1), &[]), Ok(()));
-    assert_eq!(read("EUR", &text(60), &[]), Ok(()));
+    let read = |c: &str, n: &str| Invite::parse(&uri_of(&invite_cbor(c, n, None))).map(|_| ());
+    assert_eq!(read("EUR", &text(1)), Ok(()));
+    assert_eq!(read("EUR", &text(60)), Ok(()));
     for bad in ["", &text(61), " a", "a\nb"] {
-        assert_eq!(read("EUR", bad, &[]), Err(InviteError::Name));
+        assert_eq!(read("EUR", bad), Err(InviteError::Name));
     }
     for bad in ["eur", "EU", "EURO", ""] {
-        assert_eq!(read(bad, "a", &[]), Err(InviteError::Currency));
-    }
-
-    let long = |n: usize| format!("/p2p/{}", "x".repeat(n - 5));
-    let max = long(255);
-    let good = max.as_str();
-    assert_eq!(read("EUR", "a", &[good; 4]), Ok(()));
-    assert_eq!(read("EUR", "a", &[good; 5]), Err(InviteError::Servers));
-    for bad in [
-        long(256).as_str(),
-        "/ip4/1.2.3.4",
-        "x/p2p/y",
-        "/dns/ä/p2p/x",
-        "",
-    ] {
-        assert_eq!(read("EUR", "a", &[bad]), Err(InviteError::Servers));
+        assert_eq!(read(bad, "a"), Err(InviteError::Currency));
     }
 }
 
 #[test]
 fn invite_encoding() {
-    let cbor = invite_cbor("EUR", "Kreta", &[], None);
+    let cbor = invite_cbor("EUR", "Kreta", None);
     let good = uri_of(&cbor);
     assert!(Invite::parse(&good).is_ok());
     assert!(Invite::parse(&format!(" \n{good}\t")).is_ok());
@@ -678,7 +656,7 @@ fn invite_encoding() {
         "splitp2p://join/".into(),
         without_scheme.into(),
         format!("{good}="),
-        good.replacen("join/p", "join/+", 1),
+        good.replacen("join/o", "join/+", 1),
         good.replacen("join/", "join/ ", 1),
         wrong_checksum,
     ] {
@@ -690,7 +668,7 @@ fn invite_encoding() {
 fn invite_length() {
     let of_len = |chars: usize| {
         (1500..2300)
-            .map(|n| uri_of(&invite_cbor("EUR", "a", &[], Some(n))))
+            .map(|n| uri_of(&invite_cbor("EUR", "a", Some(n))))
             .find(|u| u.len() >= chars)
             .unwrap()
     };
@@ -707,8 +685,7 @@ fn invite_length() {
 /// The largest invitation the app can create can always be read again.
 #[test]
 fn largest_own_invite_is_readable() {
-    let server = format!("/p2p/{}", "x".repeat(250));
     let name = "😀".repeat(60);
-    let invite = invite(&name, vec![server; 4]).unwrap();
+    let invite = invite(&name).unwrap();
     assert_eq!(Invite::parse(&invite.to_uri()).unwrap().name(), name);
 }

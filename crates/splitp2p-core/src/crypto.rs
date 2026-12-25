@@ -81,7 +81,6 @@ pub struct GroupKeys {
     scope: GroupScope,
     prk: Zeroizing<[u8; 32]>,
     message_key: Zeroizing<[u8; 32]>,
-    rendezvous: [u8; 16],
 }
 
 #[expect(clippy::expect_used, reason = "both lengths are constants and valid")]
@@ -107,7 +106,6 @@ impl GroupKeys {
                 currency,
             },
             message_key: Zeroizing::new(expand(&prk, &[b"message-key"])),
-            rendezvous: expand(&prk, &[b"rendezvous"]),
             prk,
         }
     }
@@ -118,15 +116,6 @@ impl GroupKeys {
 
     pub fn message_key(&self) -> &[u8; 32] {
         &self.message_key
-    }
-
-    pub fn rendezvous(&self) -> [u8; 16] {
-        self.rendezvous
-    }
-
-    /// Namespace on a private server: 32 hexadecimal characters.
-    pub fn rendezvous_namespace(&self) -> String {
-        self.rendezvous.iter().map(|b| format!("{b:02x}")).collect()
     }
 
     /// Multihash of the DHT provider entry. `day` counts UTC days since 1970.

@@ -243,9 +243,6 @@ impl Client {
                 let invite = read_invite()?;
                 let preview = preview_invite(&invite)?;
                 eprintln!("Gruppe „{}“, Währung {}", preview.name, preview.currency);
-                for server in preview.servers {
-                    eprintln!("Server {server}");
-                }
                 if observer {
                     Command::ObserveGroup { invite }
                 } else {

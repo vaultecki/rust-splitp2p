@@ -167,7 +167,6 @@ pub fn preview_invite(invite: &Secret) -> Result<InvitePreview, Error> {
         id: invite.group_id().to_string(),
         name: invite.name().to_owned(),
         currency: invite.currency().as_str().to_owned(),
-        servers: invite.servers().to_vec(),
     })
 }
 
