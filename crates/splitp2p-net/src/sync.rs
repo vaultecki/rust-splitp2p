@@ -625,10 +625,7 @@ impl Sync {
         proof: Option<MemberProof>,
         digest: Hash,
     ) -> Option<()> {
-        // Greets back if this is the first contact in this group.
-        if self.session(peer, group).is_none() {
-            self.hello(store, now, peer, group);
-        }
+        // Sessions exist for all groups of all connected peers.
         let own = self.digest(store, group);
         let session = self.session(peer, group)?;
         let valid = proof

@@ -13,18 +13,13 @@ use splitp2p_core::store::{Change, Joined, NewRecord, StoreError};
 use splitp2p_net::node::Context;
 
 use crate::{
-    Command, Error, Event, ExpenseInput, RecordRef, Reply, Secret, SettlementInput, Shared, Split,
+    Command, Error, ExpenseInput, RecordRef, Reply, Secret, SettlementInput, Shared, Split,
     SplitMode, keys, snapshot,
 };
 
 type Result<T> = std::result::Result<T, Error>;
 
 pub(crate) fn run(context: &mut Context, shared: &Shared, command: Command) -> Result<Reply> {
-    // Another process may have changed something a moment ago.
-    if context.store.refresh()? {
-        context.groups_changed();
-        shared.emit(Event::Reloaded);
-    }
     let now = now();
     match command {
         Command::CreateProfile { name } => {

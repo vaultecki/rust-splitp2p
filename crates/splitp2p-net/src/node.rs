@@ -260,13 +260,18 @@ fn run_store(
             Err(RecvTimeoutError::Timeout) => None,
         };
         let groups = context.store.groups().count();
+        // First, so everything below works with the current state. This only
+        // takes a lock if there is something new.
+        refresh(&mut context, &mut on_event);
         if let Some(work) = work {
             handle(&mut context, work, &mut on_event);
         }
         // Checked after each message, so a busy node still ticks.
         if Instant::now() >= next_tick {
             next_tick = Instant::now() + TICK;
-            tick(&mut context, &mut on_event);
+            if let Some(sync) = &mut context.sync {
+                sync.tick(&mut context.store, now());
+            }
         }
         let Some(sync) = &mut context.sync else {
             continue;
@@ -308,7 +313,7 @@ fn handle(context: &mut Context, work: Work, on_event: &mut OnEvent) {
     }
 }
 
-fn tick(context: &mut Context, on_event: &mut OnEvent) {
+fn refresh(context: &mut Context, on_event: &mut OnEvent) {
     match context.store.refresh() {
         Ok(true) => {
             context.groups_changed();
@@ -316,9 +321,6 @@ fn tick(context: &mut Context, on_event: &mut OnEvent) {
         }
         Ok(false) => {}
         Err(error) => tracing::error!("cannot read the database: {error}"),
-    }
-    if let Some(sync) = &mut context.sync {
-        sync.tick(&mut context.store, now());
     }
 }
 

@@ -16,7 +16,7 @@ use proptest::prelude::*;
 use splitp2p_core::crypto::{Direction, GroupKeys, KeyPair, MemberProof};
 use splitp2p_core::ids::{GroupId, Hash, MemberKey, RecordId};
 use splitp2p_core::message::{Request, Response};
-use splitp2p_core::record::{DraftContent, Record};
+use splitp2p_core::record::{Draft, DraftContent, Record};
 use splitp2p_core::store::{MergeOutcome, NewRecord, Store};
 use splitp2p_net::sync::{Action, Now, Sync, SyncEvent};
 
@@ -611,6 +611,88 @@ fn deleting_a_group_ends_its_sync() {
     w.tick(61);
     w.run();
     assert!(w.sent.iter().all(|s| s.from != 0 || s.group == other));
+}
+
+#[test]
+fn a_deleted_group_can_come_back() {
+    let g = group(1);
+    let mut w = World::new(&[&[1, 2], &[1, 2]]);
+    w.connect(0, 1);
+    w.run();
+    w.nodes[0].dev.store.delete_group(g).unwrap();
+    w.on(0, |s, store, now| s.recheck(store, now));
+    // Meanwhile there is nothing to greet with.
+    w.tick(61);
+    w.run();
+    let record = w.create(1, g, new_expense("x"));
+    w.run();
+    w.nodes[0].dev.join(&invite_named(1, "G"));
+    w.on(0, |s, store, now| s.recheck(store, now));
+    w.run();
+    assert!(w.has(0, g, &record));
+}
+
+/// Requests that nobody answers free their place after 35 seconds, and what
+/// did not fit into the queue follows at once instead of after a minute.
+#[test]
+fn a_silent_peer_catches_up_soon() {
+    let g = group(1);
+    let mut w = World::new(&[&[1], &[1]]);
+    w.connect(0, 1);
+    w.run();
+    w.silent.insert(1);
+    for i in 0..100 {
+        w.create(0, g, new_expense(&format!("{i}")));
+    }
+    w.run();
+    w.silent.clear();
+    w.tick(34);
+    w.run();
+    assert_eq!(w.nodes[1].dev.store.state(g).unwrap().timeline().len(), 0);
+    w.tick(2);
+    w.run();
+    w.assert_equal(g);
+}
+
+/// A peer may push more at once than this device passes on in one message.
+#[test]
+fn large_pushes_are_passed_on_in_parts() {
+    let g = group(1);
+    let mut w = World::new(&[&[1], &[1]]);
+    w.connect(0, 1);
+    w.run();
+    w.sent.clear();
+    let scope = w.keys[0].scope();
+    let envelopes = (1..=1_000u32).map(|i| {
+        let mut id = [7; 16];
+        id[..4].copy_from_slice(&i.to_be_bytes());
+        let mut body = settlement();
+        body.note = Some("n".repeat(1_900));
+        let draft = Draft {
+            id: RecordId(id),
+            rev: 1,
+            created_at: CREATED,
+            updated_at: CREATED,
+            content: DraftContent::Settlement(body),
+        };
+        let record = Record::sign(&mallory(), &scope, draft).unwrap();
+        record.to_envelope().into()
+    });
+    let request = Request::PushRecords {
+        envelopes: envelopes.collect(),
+    };
+    w.ask(0, PeerId::random(), &keys_of(1), &request).unwrap();
+    w.run();
+    let mut pushes = 0;
+    for sent in &w.sent {
+        if let Request::PushRecords { envelopes } = &sent.request {
+            let size: usize = envelopes.iter().map(|e| e.len()).sum();
+            assert!(size <= 1024 * 1024, "{size}");
+            pushes += 1;
+        }
+    }
+    assert!(pushes >= 2);
+    w.assert_equal(g);
 }
 
 impl World {
