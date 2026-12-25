@@ -1,0 +1,24 @@
+[package]
+name = "m5"
+description = "Throwaway prototype: do two devices find each other over the public IPFS network?"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+futures = "0.3"
+jiff = "0.2"
+libp2p = { version = "=0.57.1", features = ["autonat", "dcutr", "dns", "ed25519", "identify", "kad", "macros", "metrics", "noise", "ping", "quic", "relay", "request-response", "rsa", "ecdsa", "secp256k1", "tcp", "tokio", "yamux"] }
+prometheus-client = "0.25"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "signal"] }
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+# Not part of the project's workspace.
+[workspace]
