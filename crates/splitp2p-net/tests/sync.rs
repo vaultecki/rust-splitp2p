@@ -613,31 +613,45 @@ fn deleting_a_group_ends_its_sync() {
     assert!(w.sent.iter().all(|s| s.from != 0 || s.group == other));
 }
 
-/// Whatever is going on at that moment: a change by another process arrives
-/// without waiting for the next regular greeting.
-#[test]
-fn changes_during_a_sync_are_not_missed() {
+/// The equal state must be reached without the next regular greeting,
+/// whatever happens at the same time. Each message has its own stream, so
+/// they arrive in any order.
+fn races(steps: &[(u8, usize, prop::sample::Index)]) {
     let g = group(1);
-    for (steps, other_differs) in (0..25).flat_map(|n| [(n, false), (n, true)]) {
-        let mut w = World::new(&[&[1], &[1]]);
-        w.connect(0, 1);
-        w.run();
-        if other_differs {
-            // Node 0 has to catch up, node 1 finds nothing new.
-            w.nodes[1].dev.create(g, new_expense("old"));
-            w.on(1, |s, store, now| s.recheck(store, now));
-        } else {
-            w.now.mono += Duration::from_secs(61);
-            w.on(0, |s, store, now| s.tick(store, now));
+    let mut w = World::new(&[&[1], &[1]]);
+    w.connect(0, 1);
+    w.run();
+    for (step, node, index) in steps {
+        match step {
+            0 => {
+                w.create(*node, g, new_expense("own"));
+            }
+            1 => {
+                // By another process.
+                w.nodes[*node].dev.create(g, new_expense("other"));
+                w.on(*node, |s, store, now| s.recheck(store, now));
+            }
+            _ if w.queue.is_empty() => {}
+            _ => {
+                let chosen = index.index(w.queue.len());
+                let action = w.queue.remove(chosen).unwrap();
+                w.queue.push_front(action);
+                w.step();
+            }
         }
-        for _ in 0..steps {
-            w.step();
-        }
-        let record = w.nodes[0].dev.create(g, new_expense("new"));
-        w.on(0, |s, store, now| s.recheck(store, now));
-        w.run();
-        assert!(w.has(1, g, &record), "after {steps} steps, {other_differs}");
-        w.assert_equal(g);
+    }
+    w.run();
+    w.assert_equal(g);
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { failure_persistence: None, ..ProptestConfig::with_cases(500) })]
+
+    #[test]
+    fn changes_during_a_sync_are_not_missed(
+        steps in prop::collection::vec((0u8..10, 0usize..2, any::<prop::sample::Index>()), 0..40)
+    ) {
+        races(&steps);
     }
 }
 
