@@ -27,6 +27,8 @@ const STRANGER_MARGIN: Duration = Duration::from_secs(5);
 /// request without telling.
 const REQUEST_LIMIT: Duration = Duration::from_secs(35);
 const MAX_IN_FLIGHT: usize = 8;
+/// Until the peer accepted a greeting; it takes no more from strangers.
+const MAX_EARLY_IN_FLIGHT: usize = 4;
 const MAX_QUEUED: usize = 64;
 const MAX_SUMMARY: usize = 32 * 1024;
 const MAX_ENVELOPES: usize = 1024 * 1024;
@@ -54,6 +56,11 @@ pub enum Action {
     Respond {
         token: u64,
         bytes: Option<Vec<u8>>,
+    },
+    /// The first valid greeting of this peer arrived, in whatever group. From
+    /// now on it may send more. Comes before anything the greeting causes.
+    Greeted {
+        peer: PeerId,
     },
     /// Close the connection to a device without a common group, if it is still
     /// open, and leave the device alone for a while.
@@ -159,6 +166,10 @@ struct Session {
 #[derive(Debug)]
 struct Peer {
     since: Instant,
+    /// It sent a valid greeting.
+    greeted: bool,
+    /// It answered an own greeting, so it accepts more than greetings.
+    accepted: bool,
     sessions: BTreeMap<GroupId, Session>,
     in_flight: usize,
     queue: VecDeque<(GroupId, Request)>,
@@ -228,6 +239,8 @@ impl Sync {
     pub fn connected(&mut self, store: &Store, now: Now, peer: PeerId) {
         self.peers.entry(peer).or_insert_with(|| Peer {
             since: now.mono,
+            greeted: false,
+            accepted: false,
             sessions: BTreeMap::new(),
             in_flight: 0,
             queue: VecDeque::new(),
@@ -261,7 +274,7 @@ impl Sync {
     }
 
     /// The response to an [`Action::Request`], or `None` if it failed.
-    pub fn response(&mut self, store: &mut Store, now: Now, tag: u64, bytes: Option<Vec<u8>>) {
+    pub fn response(&mut self, store: &mut Store, now: Now, tag: u64, bytes: Option<&[u8]>) {
         // Unknown after a timeout or a lost connection.
         let Some(pending) = self.pending.remove(&tag) else {
             return;
@@ -282,7 +295,7 @@ impl Sync {
                 request_nonce: &nonce,
             };
             let (from, to) = (peer.to_bytes(), self.local.to_bytes());
-            let opened = keys.open(&from, &to, direction, &bytes).ok()?;
+            let opened = keys.open(&from, &to, direction, bytes).ok()?;
             Response::decode(&opened.plaintext, &request).ok()
         });
         self.handle_response(store, now, peer, group, &request, response);
@@ -472,10 +485,19 @@ impl Sync {
     /// Sends queued requests while there is room.
     fn pump(&mut self, store: &Store, now: Now, peer: PeerId) {
         while let Some(state) = self.peers.get_mut(&peer) {
-            if state.in_flight >= MAX_IN_FLIGHT {
+            let limit = if state.accepted {
+                MAX_IN_FLIGHT
+            } else {
+                MAX_EARLY_IN_FLIGHT
+            };
+            if state.in_flight >= limit {
                 return;
             }
-            let Some((group, mut request)) = state.queue.pop_front() else {
+            // Until the peer accepted a greeting, everything else waits.
+            let sendable =
+                |(_, r): &(_, Request)| state.accepted || matches!(r, Request::Hello { .. });
+            let next = state.queue.iter().position(sendable);
+            let Some((group, mut request)) = next.and_then(|i| state.queue.remove(i)) else {
                 return;
             };
             if let Request::Hello { proof, digest } = &mut request {
@@ -652,6 +674,12 @@ impl Sync {
             }
             return None;
         }
+        if let Some(state) = self.peers.get_mut(&peer)
+            && !std::mem::replace(&mut state.greeted, true)
+        {
+            self.actions.push(Action::Greeted { peer });
+        }
+        let session = self.session(peer, group)?;
         let member = proof.map(|p| p.member);
         let changed = !session.active || session.member != member;
         (session.active, session.member) = (true, member);
@@ -759,8 +787,13 @@ impl Sync {
         }
         match (request, response) {
             (_, Some(Response::Hello { proof, digest })) => {
-                if self.session(peer, group).is_some_and(|s| !s.blocked) {
-                    self.greeted(store, now, peer, group, proof, digest);
+                if self.session(peer, group).is_some_and(|s| !s.blocked)
+                    && self
+                        .greeted(store, now, peer, group, proof, digest)
+                        .is_some()
+                    && let Some(state) = self.peers.get_mut(&peer)
+                {
+                    state.accepted = true;
                 }
             }
             (_, Some(Response::Summary { authors, more })) => {

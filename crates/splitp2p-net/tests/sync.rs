@@ -48,6 +48,8 @@ struct World {
     next_token: u64,
     /// Nodes that swallow every request.
     silent: BTreeSet<usize>,
+    /// (node, peer) where the node takes more than greetings from the peer.
+    greeted: BTreeSet<(usize, PeerId)>,
 }
 
 fn new_signer(n: u8) -> KeyPair {
@@ -70,6 +72,7 @@ impl World {
             waiting: BTreeMap::new(),
             next_token: 0,
             silent: BTreeSet::new(),
+            greeted: BTreeSet::new(),
         };
         for (i, secrets) in groups.iter().enumerate() {
             let seed = u8::try_from(i).unwrap() + 1;
@@ -107,8 +110,12 @@ impl World {
         self.nodes.iter().position(|n| n.peer == peer)
     }
     fn collect(&mut self, i: usize) {
-        let actions = self.nodes[i].sync.take_actions();
-        self.queue.extend(actions.into_iter().map(|a| (i, a)));
+        for action in self.nodes[i].sync.take_actions() {
+            match action {
+                Action::Greeted { peer } => assert!(self.greeted.insert((i, peer))),
+                action => self.queue.push_back((i, action)),
+            }
+        }
     }
     fn on<R>(&mut self, i: usize, f: impl FnOnce(&mut Sync, &mut Store, Now) -> R) -> R {
         let now = self.now;
@@ -124,6 +131,8 @@ impl World {
     }
     fn disconnect(&mut self, a: usize, b: usize) {
         let (pa, pb) = (self.nodes[a].peer, self.nodes[b].peer);
+        self.greeted.remove(&(a, pb));
+        self.greeted.remove(&(b, pa));
         self.on(a, |s, _, now| s.disconnected(now, pb));
         self.on(b, |s, _, now| s.disconnected(now, pa));
     }
@@ -148,6 +157,12 @@ impl World {
                     group: keys.scope().id,
                     request,
                 });
+                // Otherwise a real node would refuse the message.
+                if !self.greeted.contains(&(to, self.nodes[from].peer)) {
+                    let request = &self.sent.last().unwrap().request;
+                    assert!(matches!(request, Request::Hello { .. }), "too early");
+                    assert!(bytes.len() <= 64 * 1024);
+                }
                 return;
             }
         }
@@ -179,10 +194,13 @@ impl World {
                 Action::Respond { token, bytes } => {
                     // Requests made up by a test have no asking node.
                     if let Some((asker, tag)) = self.waiting.remove(&(i, token)) {
-                        self.on(asker, |s, store, now| s.response(store, now, tag, bytes));
+                        self.on(asker, |s, store, now| {
+                            s.response(store, now, tag, bytes.as_deref())
+                        });
                     }
                 }
                 Action::Disconnect { peer } => self.disconnected.push((i, peer)),
+                Action::Greeted { peer } => drop(self.greeted.insert((i, peer))),
                 Action::Event(event) => self.nodes[i].events.push(event),
             }
         }
@@ -655,6 +673,62 @@ proptest! {
     }
 }
 
+/// A peer takes only four requests at a time before it knows this device.
+#[test]
+fn many_groups_greet_a_few_at_a_time() {
+    let secrets: Vec<u8> = (1..=12).collect();
+    let mut w = World::new(&[&secrets, &secrets]);
+    let records: Vec<_> = secrets
+        .iter()
+        .map(|s| {
+            (
+                group(*s),
+                w.nodes[0].dev.create(group(*s), new_expense("x")),
+            )
+        })
+        .collect();
+    for (g, _) in &records {
+        let g = *g;
+        w.on(0, |s, store, now| {
+            s.recheck(store, now);
+            assert!(s.status(g).peers.is_empty());
+        });
+    }
+    w.connect(0, 1);
+    for node in 0..2 {
+        let first = |(i, a): &&(usize, Action)| *i == node && matches!(a, Action::Request { .. });
+        assert_eq!(w.queue.iter().filter(first).count(), 4);
+    }
+    w.run();
+    for (g, record) in &records {
+        assert!(w.has(1, *g, record));
+    }
+}
+
+/// Own records wait until the peer has accepted a greeting.
+#[test]
+fn nothing_but_greetings_before_the_first_answer() {
+    let g = group(1);
+    let mut w = World::new(&[&[1], &[1]]);
+    let (a, b) = (w.nodes[0].peer, w.nodes[1].peer);
+    w.on(0, |s, store, now| s.connected(store, now, b));
+    let own = std::mem::take(&mut w.queue);
+    // Node 1 is known now, but it has not answered.
+    w.on(1, |s, store, now| s.connected(store, now, a));
+    w.step();
+    w.step();
+    assert_eq!(w.nodes[0].sync.status(g).peers.len(), 1);
+    let record = w.create(0, g, new_expense("x"));
+    let requests = |w: &World| {
+        let request = |(i, a): &&(usize, Action)| *i == 0 && matches!(a, Action::Request { .. });
+        w.queue.iter().filter(request).count()
+    };
+    assert_eq!(requests(&w), 0);
+    w.queue.extend(own);
+    w.run();
+    assert!(w.has(1, g, &record));
+}
+
 #[test]
 fn a_deleted_group_can_come_back() {
     let g = group(1);
@@ -766,7 +840,9 @@ impl World {
             }
             Action::Respond { token, bytes } => {
                 if let Some((asker, tag)) = self.waiting.remove(&(i, token)) {
-                    self.on(asker, |s, store, now| s.response(store, now, tag, bytes));
+                    self.on(asker, |s, store, now| {
+                        s.response(store, now, tag, bytes.as_deref())
+                    });
                 }
             }
             _ => {}
@@ -877,7 +953,7 @@ fn bad_signature_only_counts_against_the_sender() {
             };
             let sealed = keys.seal(&evil.to_bytes(), &me, direction, &reply).unwrap();
             w.on(0, |s, store, now| {
-                s.response(store, now, tag, Some(sealed.bytes))
+                s.response(store, now, tag, Some(&sealed.bytes))
             });
         }
         assert_eq!(asked, 1, "asked again in round {round}");
@@ -965,7 +1041,7 @@ fn signed_invalid_versions_are_not_requested_again() {
             .seal(&peer.to_bytes(), &me, direction, &reply.encode())
             .unwrap();
         w.on(0, |s, store, now| {
-            s.response(store, now, tag, Some(sealed.bytes))
+            s.response(store, now, tag, Some(&sealed.bytes))
         });
     }
     assert_eq!(requested, [good.id()]);
@@ -1069,7 +1145,7 @@ fn hostile_summaries_do_not_run_for_ever() {
                 .seal(&peer.to_bytes(), &me, direction, &reply.encode())
                 .unwrap();
             w.on(0, |s, store, now| {
-                s.response(store, now, tag, Some(sealed.bytes))
+                s.response(store, now, tag, Some(&sealed.bytes))
             });
         }
         assert_eq!(summaries, expected, "{name}");

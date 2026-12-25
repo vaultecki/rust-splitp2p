@@ -5,12 +5,15 @@
 #[path = "../../splitp2p-core/tests/common/mod.rs"]
 mod common;
 
+use std::io;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use common::*;
-use libp2p::{Multiaddr, PeerId};
+use futures::{AsyncRead, AsyncWrite, AsyncWriteExt, StreamExt};
+use libp2p::swarm::SwarmEvent;
+use libp2p::{Multiaddr, PeerId, request_response};
 use splitp2p_core::ids::{GroupId, Hash, RecordId};
 use splitp2p_core::record::DraftContent;
 use splitp2p_core::store::{NewRecord, Store};
@@ -261,6 +264,113 @@ fn strangers_are_disconnected() {
     b.wait("connection closed", |b| {
         b.call(move |c| c.status(g).peers.is_empty())
     });
+}
+
+/// Announces a length and then sends single bytes, to hold a place.
+#[derive(Clone, Default)]
+struct Trickling;
+
+impl libp2p::request_response::Codec for Trickling {
+    type Protocol = libp2p::StreamProtocol;
+    type Request = u32;
+    type Response = ();
+
+    async fn read_request<T: AsyncRead + Unpin + Send>(
+        &mut self,
+        _: &Self::Protocol,
+        _: &mut T,
+    ) -> io::Result<u32> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    async fn read_response<T: AsyncRead + Unpin + Send>(
+        &mut self,
+        _: &Self::Protocol,
+        _: &mut T,
+    ) -> io::Result<()> {
+        Err(io::ErrorKind::Unsupported.into())
+    }
+    async fn write_request<T: AsyncWrite + Unpin + Send>(
+        &mut self,
+        _: &Self::Protocol,
+        io: &mut T,
+        len: u32,
+    ) -> io::Result<()> {
+        io.write_all(&len.to_be_bytes()).await?;
+        // Fails as soon as the other side has closed the stream.
+        for _ in 0..len {
+            io.write_all(b"x").await?;
+            io.flush().await?;
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Ok(())
+    }
+    async fn write_response<T: AsyncWrite + Unpin + Send>(
+        &mut self,
+        _: &Self::Protocol,
+        _: &mut T,
+        (): (),
+    ) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+type Stranger = libp2p::Swarm<request_response::Behaviour<Trickling>>;
+
+fn stranger() -> Stranger {
+    let protocol = libp2p::StreamProtocol::new("/splitp2p/sync/2");
+    let protocols = [(protocol, request_response::ProtocolSupport::Full)];
+    let behaviour = request_response::Behaviour::new(protocols, Default::default());
+    libp2p::SwarmBuilder::with_new_identity()
+        .with_tokio()
+        .with_quic()
+        .with_behaviour(|_| behaviour)
+        .unwrap()
+        .build()
+}
+
+/// The next `count` requests that the node refuses.
+async fn refused(swarm: &mut Stranger, count: usize) -> Vec<request_response::OutboundRequestId> {
+    let mut ids = Vec::new();
+    while ids.len() < count {
+        let event = tokio::time::timeout(LIMIT, swarm.select_next_some());
+        if let SwarmEvent::Behaviour(request_response::Event::OutboundFailure {
+            request_id, ..
+        }) = event.await.unwrap()
+        {
+            ids.push(request_id);
+        }
+    }
+    ids
+}
+
+/// Section 7.5: before a greeting only small messages and four at a time.
+#[test]
+fn strangers_get_little_room() {
+    let g = scope().id;
+    let mut dev = joined(1);
+    dev.create(g, NewRecord::Expense(expense()));
+    let (a, b) = (start(dev, 1), start(joined(2), 2));
+    let address = a.quic();
+    let (peer, _) = parse_address(&address.to_string()).unwrap();
+    let runtime = runtime();
+    let _guard = runtime.enter();
+    let mut swarm = stranger();
+    swarm.add_peer_address(peer, address.clone());
+    let send = |swarm: &mut Stranger, len| swarm.behaviour_mut().send_request(&peer, len);
+
+    let largest = send(&mut swarm, 64 * 1024);
+    let too_large = send(&mut swarm, 64 * 1024 + 1);
+    let first = runtime.block_on(refused(&mut swarm, 1));
+    assert_eq!(first, [too_large]);
+    let more: Vec<_> = (0..5).map(|_| send(&mut swarm, 1_000)).collect();
+    // Together with the first one, four of them are still being read.
+    let two = runtime.block_on(refused(&mut swarm, 2));
+    assert!(two.iter().all(|id| more.contains(id)));
+    assert!(swarm.behaviour().is_pending_outbound(&peer, &largest));
+
+    // Meanwhile a device of the group is not affected.
+    b.node.dial(address);
+    b.wait_equal(&a, g);
 }
 
 #[test]
