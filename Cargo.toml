@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["crates/splitp2p-core"]
+members = ["crates/splitp2p-core", "crates/splitp2p-net"]
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.1.0"

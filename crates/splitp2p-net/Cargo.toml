@@ -1,0 +1,25 @@
+[package]
+name = "splitp2p-net"
+description = "Encrypted synchronisation of SplitP2P groups over libp2p"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+futures = "0.3"
+libp2p = { version = "0.57", features = ["ed25519", "macros", "mdns", "noise", "ping", "quic", "request-response", "tcp", "tokio", "yamux"] }
+splitp2p-core = { path = "../splitp2p-core", version = "0.1.0" }
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
+tracing = "0.1"
+
+[dev-dependencies]
+minicbor = { version = "2", features = ["std", "derive"] }
+proptest = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread"] }
