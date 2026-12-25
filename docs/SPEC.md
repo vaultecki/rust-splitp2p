@@ -106,6 +106,7 @@ Geschützt sind Inhalt und Urheberschaft gegenüber Netz und fremden Geräten. *
 
 - Wer die Einladung hat, kann alles lesen, auch später. Mitglieder lassen sich nicht ausschließen (§5.8).
 - Im öffentlichen DHT stehen Peer-ID, Adressen und ein täglich wechselnder Schlüssel. Fremde Knoten sehen daran, welche Geräte denselben Schlüssel suchen, aber weder Gruppe noch Inhalt. Wer das nicht möchte, schaltet das öffentliche Netz ab.
+- Öffentliche Relays sehen IP-Adressen, Peer-IDs, Zeiten und Datenmengen, aber keine Inhalte.
 - Datenbank und Anhänge liegen lokal unverschlüsselt.
 
 ## 5. Datenmodell
