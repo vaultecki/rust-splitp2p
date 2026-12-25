@@ -20,6 +20,5 @@ fuzz_target!(|data: &[u8]| {
         let again = Invite::parse(&invite.to_uri()).unwrap();
         assert_eq!(again.group_id(), invite.group_id());
         assert_eq!(again.name(), invite.name());
-        assert_eq!(again.servers(), invite.servers());
     }
 });

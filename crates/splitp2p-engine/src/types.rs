@@ -240,7 +240,6 @@ pub struct InvitePreview {
     pub id: String,
     pub name: String,
     pub currency: String,
-    pub servers: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

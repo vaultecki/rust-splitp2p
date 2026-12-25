@@ -626,10 +626,10 @@ fn a_given_id_is_used_once() {
 fn unknown_currencies_are_refused() {
     let zzz = splitp2p_core::crypto::Currency::parse("ZZZ").unwrap();
     let mut dev = Device::new(alice(), "Alice");
-    let created = dev.store.create_group(&dev.key, "G", zzz, vec![], CREATED);
+    let created = dev.store.create_group(&dev.key, "G", zzz, CREATED);
     assert!(matches!(created, Err(StoreError::UnknownCurrency)));
     let secret = splitp2p_core::crypto::GroupSecret::from_bytes([3; 32]);
-    let invite = splitp2p_core::invite::Invite::new(secret, zzz, "G", vec![]).unwrap();
+    let invite = splitp2p_core::invite::Invite::new(secret, zzz, "G").unwrap();
     let joined = dev.store.join(&dev.key, &invite, CREATED);
     assert!(matches!(joined, Err(StoreError::UnknownCurrency)));
     let mut observer = Store::open_in_memory().unwrap();

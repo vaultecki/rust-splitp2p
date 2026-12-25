@@ -15,7 +15,6 @@ fn debug_output_is_redacted() {
         GroupSecret::from_bytes(seed),
         Currency::parse("EUR").unwrap(),
         "x",
-        vec![],
     )
     .unwrap();
     let keys = group_keys();

@@ -16,8 +16,6 @@ const PREFIX: &str = "splitp2p://join/";
 /// Fits into a QR code.
 const MAX_URI_CHARS: usize = 2_900;
 const MAX_NAME: usize = 60;
-const MAX_SERVERS: usize = 4;
-const MAX_SERVER_LEN: usize = 255;
 const CHECKSUM_LEN: usize = 4;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -34,8 +32,6 @@ pub enum InviteError {
     Currency,
     #[error("the group name must have 1 to {MAX_NAME} characters")]
     Name,
-    #[error("the invitation contains invalid server addresses")]
-    Servers,
 }
 
 #[derive(Encode, Decode)]
@@ -47,8 +43,6 @@ struct Wire {
     currency: String,
     #[n(2)]
     name: String,
-    #[n(3)]
-    servers: Vec<String>,
 }
 
 impl Drop for Wire {
@@ -63,41 +57,22 @@ pub struct Invite {
     secret: GroupSecret,
     currency: Currency,
     name: String,
-    servers: Vec<String>,
 }
 
 impl Invite {
-    /// Cleans the name. Whether servers are valid multiaddresses is only
-    /// known to the network crate.
-    pub fn new(
-        secret: GroupSecret,
-        currency: Currency,
-        name: &str,
-        servers: Vec<String>,
-    ) -> Result<Self, InviteError> {
-        Self::checked(secret, currency, clean(name), servers)
+    /// Cleans the name.
+    pub fn new(secret: GroupSecret, currency: Currency, name: &str) -> Result<Self, InviteError> {
+        Self::checked(secret, currency, clean(name))
     }
 
-    fn checked(
-        secret: GroupSecret,
-        currency: Currency,
-        name: String,
-        servers: Vec<String>,
-    ) -> Result<Self, InviteError> {
+    fn checked(secret: GroupSecret, currency: Currency, name: String) -> Result<Self, InviteError> {
         if !is_line(&name, MAX_NAME) {
             return Err(InviteError::Name);
-        }
-        let valid = |s: &String| {
-            s.is_ascii() && s.len() <= MAX_SERVER_LEN && s.starts_with('/') && s.contains("/p2p/")
-        };
-        if servers.len() > MAX_SERVERS || !servers.iter().all(valid) {
-            return Err(InviteError::Servers);
         }
         Ok(Self {
             secret,
             currency,
             name,
-            servers,
         })
     }
 
@@ -123,7 +98,6 @@ impl Invite {
             GroupSecret::from_bytes(wire.secret),
             currency,
             std::mem::take(&mut wire.name),
-            std::mem::take(&mut wire.servers),
         )
     }
 
@@ -132,7 +106,6 @@ impl Invite {
             secret: *self.secret.as_bytes(),
             currency: self.currency.as_str().to_owned(),
             name: self.name.clone(),
-            servers: self.servers.clone(),
         }))
     }
 
@@ -159,9 +132,6 @@ impl Invite {
     pub fn name(&self) -> &str {
         &self.name
     }
-    pub fn servers(&self) -> &[String] {
-        &self.servers
-    }
 }
 
 impl fmt::Debug for Invite {
@@ -169,7 +139,6 @@ impl fmt::Debug for Invite {
         f.debug_struct("Invite")
             .field("currency", &self.currency)
             .field("name", &self.name)
-            .field("servers", &self.servers)
             .finish_non_exhaustive()
     }
 }

@@ -82,8 +82,6 @@ fn key_derivation() {
     let keys = GroupKeys::derive(&secret, Currency::parse(s(&v, "/kdf/currency")).unwrap());
     assert_eq!(keys.scope().id.0, arr(&v, "/kdf/group_id"));
     assert_eq!(keys.message_key(), &arr(&v, "/kdf/message_key"));
-    assert_eq!(keys.rendezvous(), arr::<16>(&v, "/kdf/rendezvous"));
-    assert_eq!(keys.rendezvous_namespace(), s(&v, "/kdf/rendezvous"));
     let usd = GroupKeys::derive(&secret, Currency::parse("USD").unwrap());
     assert_eq!(usd.scope().id.0, arr(&v, "/kdf/group_id_if_usd"));
     let day = u32::try_from(v["dht_key"]["day"].as_u64().unwrap()).unwrap();
@@ -211,7 +209,6 @@ fn invite() {
         GroupSecret::from_bytes([0x11; 32]),
         Currency::parse("EUR").unwrap(),
         " Kreta ",
-        vec![],
     )
     .unwrap();
     let uri = invite.to_uri();
@@ -221,7 +218,6 @@ fn invite() {
     assert_eq!(read.secret().as_bytes(), &[0x11; 32]);
     assert_eq!(read.currency().as_str(), "EUR");
     assert_eq!(read.name(), "Kreta");
-    assert!(read.servers().is_empty());
 }
 
 #[test]

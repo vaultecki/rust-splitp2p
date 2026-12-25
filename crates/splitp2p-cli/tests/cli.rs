@@ -443,8 +443,7 @@ fn currencies() {
     let message = a.fails(&["group", "create", "WG", "--currency", "EUX"], "");
     assert!(message.contains("ISO 4217"), "{message}");
     // A group of a newer version with the currency ZZZ.
-    let invite =
-        "splitp2p://join/pABYIAUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFAWNaWloCYUcDgFV9G9k
+    let invite = "splitp2p://join/owBYIAUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFAWNaWloCYUd56P7P
 ";
     let message = a.fails(&["group", "join"], invite);
     assert!(message.contains("aktualisiere"), "{message}");

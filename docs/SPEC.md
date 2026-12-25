@@ -1,6 +1,6 @@
 # SplitP2P in Rust: Spezifikation
 
-Version 1.10, Stand 25.12.2026. Vorlage war `vaultecki/py-splitp2p`, Commit `eec7f35`. Die Trennung von Profil, Gruppen und Mitgliedern folgt `vaultecki/android-splitp2p`, Commit `4a501ab`.
+Version 1.11, Stand 25.12.2026. Vorlage war `vaultecki/py-splitp2p`, Commit `eec7f35`. Die Trennung von Profil, Gruppen und Mitgliedern folgt `vaultecki/android-splitp2p`, Commit `4a501ab`.
 
 SplitP2P teilt gemeinsame Ausgaben einer Gruppe auf, ohne zentralen Server für die Daten. Jedes Gerät hält den vollständigen Stand der Gruppe und gleicht ihn verschlüsselt mit den anderen Geräten ab.
 
@@ -11,7 +11,7 @@ SplitP2P teilt gemeinsame Ausgaben einer Gruppe auf, ohne zentralen Server für 
 | Thema | Entscheidung |
 |---|---|
 | Zielplattform | Desktop (Linux, Windows, macOS) mit egui. Der Kern bleibt für Android über UniFFI anbindbar. |
-| Netzwerk | rust-libp2p. Im WLAN über mDNS, im Internet über das öffentliche IPFS-Netz (Bootstrap-Knoten und DHT). Ein eigener Relay- und Rendezvous-Server ist optional. |
+| Netzwerk | rust-libp2p. Im WLAN über mDNS, im Internet über das öffentliche IPFS-Netz (Bootstrap-Knoten und DHT). Einen eigenen Server gibt es nicht. |
 | Änderungsrechte | Nur wer einen Eintrag erfasst hat, darf ihn ändern oder löschen. Das wird beim Empfang geprüft. |
 | Altdaten | Neues Format, kein Import, keine Kompatibilität mit der Python-Version |
 | Repository | Neues Repository, Lizenz Apache-2.0 wie bisher |
@@ -32,7 +32,6 @@ SplitP2P teilt gemeinsame Ausgaben einer Gruppe auf, ohne zentralen Server für 
 - **Mitglied:** Ein Ed25519-Signaturschlüssel, der in einer Gruppe einen Mitgliedseintrag veröffentlicht hat. Mitgliedschaft und Name gelten je Gruppe. Wer die Einladung hat, trägt sich selbst ein; eine Freigabe durch andere gibt es nicht.
 - **Autor:** Das Mitglied, das einen Eintrag signiert hat. Das ist nicht zwingend der Zahler.
 - **Eintrag (Record):** Signierter Datensatz mit fester ID und steigender Revision.
-- **Server:** Optional, selbst betrieben. Vermittelt Verbindungen. Er kennt kein Gruppengeheimnis und speichert keine Gruppendaten.
 
 ## 3. Lehren aus der Python-Version
 
@@ -87,7 +86,6 @@ Geheimnisse dürfen nie in Logs oder `Debug`-Ausgaben erscheinen.
 prk         = HKDF-Extract-SHA256(salt = "splitp2p/2", ikm = secret || currency)
 group_id    = HKDF-Expand(prk, "group-id",    16)
 message_key = HKDF-Expand(prk, "message-key", 32)
-rendezvous  = HKDF-Expand(prk, "rendezvous",  16)
 dht(tag)    = HKDF-Expand(prk, "dht" || u32be(tag), 32)   // tag = UTC-Tage seit 1970-01-01
 ```
 
@@ -104,12 +102,11 @@ dht(tag)    = HKDF-Expand(prk, "dht" || u32be(tag), 32)   // tag = UTC-Tage seit
 
 ### 4.4 Schutzumfang
 
-Geschützt sind Inhalt und Urheberschaft gegenüber Netz, Server und fremden Geräten. **Nicht** geschützt ist Folgendes, und das README MUSS es nennen:
+Geschützt sind Inhalt und Urheberschaft gegenüber Netz und fremden Geräten. **Nicht** geschützt ist Folgendes, und das README MUSS es nennen:
 
 - Wer die Einladung hat, kann alles lesen, auch später. Mitglieder lassen sich nicht ausschließen (§5.8).
-- Der Server sieht IP-Adressen, Peer-IDs, Zeiten und Datenmengen und kann Geräte einer Gruppe zuordnen.
 - Im öffentlichen DHT stehen Peer-ID, Adressen und ein täglich wechselnder Schlüssel. Fremde Knoten sehen daran, welche Geräte denselben Schlüssel suchen, aber weder Gruppe noch Inhalt. Wer das nicht möchte, schaltet das öffentliche Netz ab.
-- Das Rendezvous-Protokoll beantwortet auch Anfragen ohne Namespace. Wer sich mit dem Server verbindet, kann daher alle dort angemeldeten Peers und Namespaces auflisten, aber keine Gruppendaten lesen.
+- Öffentliche Relays sehen IP-Adressen, Peer-IDs, Zeiten und Datenmengen, aber keine Inhalte.
 - Datenbank und Anhänge liegen lokal unverschlüsselt.
 
 ## 5. Datenmodell
@@ -370,10 +367,9 @@ Jede Datenbankfunktion, die Gruppendaten liest oder schreibt, MUSS eine `GroupId
 ### 7.1 Transporte und Verhalten
 
 - Transporte: QUIC und TCP mit Noise und Yamux, IPv4 und IPv6, DNS, Circuit Relay v2
-- Client: `identify`, `ping`, `mdns`, `kad` (nur Client-Modus), `rendezvous::client`, `relay::client`, `dcutr`, `autonat::v2::client`, `request_response`, `connection_limits`
-- Server: `identify`, `ping`, `rendezvous::server`, `relay`, `autonat::v2::server`, `connection_limits`
+- Verhalten: `identify`, `ping`, `mdns`, `kad` (nur Client-Modus), `relay::client`, `dcutr`, `autonat::v2::client`, `request_response`, `connection_limits`
 
-Diese Kombination wurde mit `libp2p 0.57.1` testweise gebaut. Relay-Reservierung, Rendezvous und eine 1-MiB-Antwort über das Relay liefen lokal erfolgreich. Ein DHT-Client mit den Bootstrap-Adressen lässt sich ebenfalls bauen. mDNS, Hole Punching, echte NATs und das öffentliche IPFS-Netz wurden nicht geprüft.
+Diese Kombination wurde mit `libp2p 0.57.1` testweise gebaut. Relay-Reservierung und eine 1-MiB-Antwort über das Relay liefen lokal erfolgreich. Ein DHT-Client mit den Bootstrap-Adressen lässt sich ebenfalls bauen. mDNS, Hole Punching, echte NATs und das öffentliche IPFS-Netz wurden nicht geprüft.
 
 Der Port wird beim ersten Start zufällig gewählt und gespeichert. Ist er belegt, wird für diese Sitzung ein anderer verwendet.
 
@@ -383,9 +379,7 @@ mDNS liefert libp2p-Geräte im lokalen Netz. Die App verbindet sich und schickt 
 
 ### 7.3 Internet
 
-Zwei Wege laufen nebeneinander: das öffentliche Netz und eigene Server. Jeder ist einzeln abschaltbar.
-
-#### Weg A: Öffentliches IPFS-Netz (Standard)
+Geräte finden sich über das öffentliche IPFS-Netz.
 
 Einstellung „Öffentliches Netz zum Finden nutzen“, anfangs eingeschaltet und beim ersten Start erklärt.
 
@@ -396,26 +390,15 @@ Einstellung „Öffentliches Netz zum Finden nutzen“, anfangs eingeschaltet un
 5. `get_providers` für heute und gestern: beim Start, dann nach 1, 2 und 5 Minuten, danach alle 10 Minuten. Fehlen Adressen zu einer Peer-ID, folgt `get_closest_peers` für diese ID.
 6. Gefundene Peers anwählen, dann DCUtR.
 
-Öffentliche Relays sind knapp begrenzt, üblich sind 128 KiB und 2 Minuten je Verbindung. Über sie laufen deshalb nur Einträge, **keine Anhänge**. Bricht die Verbindung ab, verbindet sich der Client neu und macht beim nächsten Fehlenden weiter, höchstens alle 2 Minuten je Peer. Anhänge brauchen eine Direktverbindung, das WLAN oder einen eigenen Server. Die Oberfläche sagt das bei wartenden Dateien.
+Öffentliche Relays sind knapp begrenzt, üblich sind 128 KiB und 2 Minuten je Verbindung. Über sie laufen deshalb nur Einträge, **keine Anhänge**. Bricht die Verbindung ab, verbindet sich der Client neu und macht beim nächsten Fehlenden weiter, höchstens alle 2 Minuten je Peer. Anhänge brauchen eine Direktverbindung, im WLAN oder über das Internet. Die Oberfläche sagt das bei wartenden Dateien.
 
-Verfügbarkeit und Relay-Angebot liegen nicht in der Hand des Projekts. Fällt Weg A aus, MÜSSEN WLAN, manuelle Adresse und Weg B weiter funktionieren.
+Verfügbarkeit und Relay-Angebot liegen nicht in der Hand des Projekts. Fällt das öffentliche Netz aus, MÜSSEN WLAN und manuelle Adresse weiter funktionieren.
 
-#### Weg B: Eigener Server (optional)
-
-1. Verbindung zu jedem für die Gruppe hinterlegten Server
-2. Reservierung über `<server>/p2p-circuit`
-3. Erst nach `ExternalAddrConfirmed` in Rendezvous anmelden, vorher scheitert `register` mit `NoExternalAddresses`
-4. Namespace ist `hex(rendezvous)`, 32 Zeichen
-5. Suche sofort, danach alle 60 Sekunden; Anmeldung nach der halben TTL erneuern (Standard-TTL 2 Stunden)
-6. Gefundene Peers anwählen, dann DCUtR
-
-Ausgefallene Server werden nach 5 s, 15 s, 60 s und dann alle 5 Minuten erneut versucht. Die App liefert keinen Standardserver mit.
-
-Für beide Wege gilt: Steht eine Direktverbindung, wird die Relay-Verbindung zu diesem Peer geschlossen.
+Steht eine Direktverbindung, wird die Relay-Verbindung zu diesem Peer geschlossen.
 
 ### 7.4 Zustände der Oberfläche
 
-Die Netzwerkschicht meldet je Gruppe: `Offline`, `Searching`, `Connected { direct, relayed }`, dazu je Server erreichbar oder nicht und den Zeitpunkt des letzten vollständigen Abgleichs.
+Die Netzwerkschicht meldet je Gruppe: `Offline`, `Searching`, `Connected { direct, relayed }`, dazu den Zeitpunkt des letzten vollständigen Abgleichs.
 
 ### 7.5 Rahmen und Verschlüsselung
 
@@ -451,7 +434,7 @@ Der Empfänger probiert die Schlüssel seiner Gruppen durch. Passt keiner, schli
 - Übertragung über `GetBlob` in Stücken bis 256 KiB, fortsetzbar über `offset`. Bis M6 ist die Antwort immer `NotFound`
 - Ein Gerät liefert eine Datei nur, wenn ein nicht gelöschter Eintrag **derselben Gruppe** sie nennt
 - Ziel ist erst eine temporäre Datei. Nach geprüfter Größe und geprüftem SHA-256 wird sie atomar umbenannt
-- Automatischer Download bei Direktverbindung; über ein eigenes Relay bis 1 MiB, darüber auf Klick; über öffentliche Relays gar nicht
+- Übertragen wird nur über Direktverbindungen, nie über Relays. Steht eine Direktverbindung, beginnt der Download automatisch
 - Höchstens 2 Downloads gleichzeitig. Fehlt die Datei bei einem Peer, wird der nächste gefragt
 
 ## 8. Salden
@@ -502,7 +485,7 @@ CREATE TABLE profile (                         -- genau eine Zeile, nur lokal
 
 CREATE TABLE groups (                          -- nur lokal, aus der Einladung
   group_id BLOB PRIMARY KEY, secret BLOB NOT NULL, currency TEXT NOT NULL,
-  name TEXT NOT NULL, servers TEXT NOT NULL, created_at INTEGER NOT NULL
+  name TEXT NOT NULL, created_at INTEGER NOT NULL
 ) STRICT;
 
 CREATE TABLE group_members (                   -- abgeleitet aus records, kind = 1
@@ -570,7 +553,6 @@ splitp2p://join/<base64url ohne Padding( cbor || SHA-256(cbor)[0..4] )>
     #[cbor(n(0), with = "minicbor::bytes")] secret: [u8; 32],
     #[n(1)] currency: String,
     #[n(2)] name: String,
-    #[n(3)] servers: Vec<String>,   // höchstens 4 Multiaddrs mit /p2p/
 }
 ```
 
@@ -579,9 +561,8 @@ Regeln, alle im Kern geprüft:
 - Die Zeichenkette wird am Rand getrimmt und ist höchstens 2.900 Zeichen lang, damit sie in einen QR-Code passt
 - base64url streng: Padding und fremde Zeichen sind ungültig, die 4 Prüfbytes müssen stimmen
 - `currency` drei ASCII-Großbuchstaben, `name` 1 bis 60 Zeichen mit den Textregeln aus §5.6
-- `servers` höchstens 4, je höchstens 255 ASCII-Zeichen, beginnend mit `/` und mit `/p2p/`. Ob die Adresse eine gültige Multiaddr ist, prüft erst `splitp2p-net`; eine ungültige wird mit Hinweis übersprungen und verhindert den Beitritt nicht.
 
-Anzeige als QR-Code und kopierbarer Text, Beitritt per Text oder Bilddatei. Vor dem Beitritt zeigt die App Name, Währung und Server. Neben der Einladung steht: „Wer diesen Code hat, kann alle Ausgaben der Gruppe lesen.“ Ist die Gruppe schon vorhanden, wird sie geöffnet und nicht doppelt angelegt.
+Anzeige als QR-Code und kopierbarer Text, Beitritt per Text oder Bilddatei. Vor dem Beitritt zeigt die App Name und Währung. Neben der Einladung steht: „Wer diesen Code hat, kann alle Ausgaben der Gruppe lesen.“ Ist die Gruppe schon vorhanden, wird sie geöffnet und nicht doppelt angelegt.
 
 ### 10.2 Oberfläche
 
@@ -623,7 +604,6 @@ Erlaubt sind JPEG, PNG, WebP und PDF, geprüft am Inhalt statt an der Endung. Bi
 | `splitp2p-engine` | Fassade aus Befehlen, Ereignissen und Snapshots | core, net |
 | `splitp2p-app` | egui-Oberfläche | engine |
 | `splitp2p-cli` | Test- und Dauerknoten-Programm | engine |
-| `splitp2p-server` | Relay und Rendezvous | nur libp2p |
 
 `engine` gibt nur eigene, einfache Typen nach außen, ohne Lebenszeiten, Generics oder libp2p-Typen. So lässt sie sich später mit UniFFI für Kotlin anbinden.
 
@@ -631,32 +611,11 @@ Geprüfter Stand am 24.12.2026: `libp2p 0.57`, `minicbor 2`, `ed25519-dalek 3`, 
 
 ### 11.2 CLI und Dauerknoten
 
-Die CLI kann Gruppen anlegen und beitreten, Ausgaben und Zahlungen erfassen, Einträge und Salden ausgeben (`--json`) und mit `serve` dauerhaft laufen. `serve --observer` speichert und verteilt Einträge, ohne selbst Mitglied zu sein. Läuft er auf einem Raspberry Pi, erreichen Änderungen auch Geräte, die nie gleichzeitig online sind. Er besitzt das Gruppengeheimnis und gehört deshalb nur auf ein vertrauenswürdiges Gerät.
+Die CLI kann Gruppen anlegen und beitreten, Ausgaben und Zahlungen erfassen, Einträge und Salden ausgeben (`--json`) und mit `serve` dauerhaft laufen. `serve --observer` speichert und verteilt Einträge, ohne selbst Mitglied zu sein. Läuft er auf einem Raspberry Pi, erreichen Änderungen auch Geräte, die nie gleichzeitig online sind. Er besitzt das Gruppengeheimnis und gehört deshalb nur auf ein vertrauenswürdiges Gerät. Ein Dauerknoten ist ausdrücklich freiwillig, keine Funktion setzt ihn voraus.
 
 - Ein Datenordner gehört entweder einem Mitglied oder einem Beobachter. Mit Profil wird `--observer` abgelehnt, und in einem Ordner mit Beobachter-Gruppen lässt sich kein Profil anlegen. Beobachter treten ohne Profil und ohne Mitgliedseintrag bei.
 - Einladungen liest die CLI von der Standardeingabe, nie als Argument. Sonst stünde das Gruppengeheimnis in der Prozessliste und im Verlauf der Shell.
 - Die übrigen Befehle dürfen laufen, während `serve` auf demselben Ordner läuft. Ein zweites `serve` auf demselben Ordner wird abgelehnt.
-
-### 11.3 Server
-
-Optional, für zuverlässigere Verbindungen und Anhänge über Relay.
-
-- Konfiguration über Datei und Umgebungsvariablen: Port, öffentliche Adressen, Schlüsseldatei, Grenzen
-- Der Schlüssel ist dauerhaft, beim Start wird die vollständige Multiaddr ausgegeben
-- Auslieferung als einzelnes Binary mit systemd-Unit und Dockerfile, TCP und UDP auf demselben Port
-- Keine Protokollierung von IP-Adressen auf normaler Logstufe
-
-Die Relay-Grenzen MÜSSEN gesetzt werden, denn die Vorgaben von libp2p (128 KiB und 2 Minuten je Verbindung) reichen nicht:
-
-| Grenze | Vorgabe |
-|---|---|
-| `max_circuit_bytes` | 64 MiB |
-| `max_circuit_duration` | 1 Stunde |
-| `max_circuits` | 256 |
-| `max_circuits_per_peer` | 32 |
-| `max_reservations` | 512 |
-
-Bricht eine Relay-Verbindung an der Grenze ab, verbindet sich der Client neu und setzt Downloads fort.
 
 ## 12. Qualität
 
@@ -703,25 +662,21 @@ Jeder Meilenstein endet lauffähig und mit grüner CI. Der nächste beginnt erst
 - [ ] Anlegen, Einladen, Beitreten, Erfassen, Ändern, Löschen, Kommentieren und Ausgleichen funktionieren zwischen zwei Geräten
 - [ ] 5.000 Einträge lassen sich flüssig scrollen und filtern
 
-**M5a: Öffentliches Netz** (`net`)
+**M5: Öffentliches Netz** (`net`)
 - [ ] Zuerst ein Wegwerf-Prototyp: Zwei Geräte hinter verschiedenen NATs finden sich über den DHT, jeweils 10 Versuche mit Heimnetz und Mobilfunk. Gemessen werden Dauer bis zum Fund, gefundene Relays und Direktverbindungen.
-- [ ] Ergebnis in `docs/m5-messung.md` festhalten und mit dem Projektinhaber besprechen, **bevor** die endgültige Umsetzung beginnt. Klappen weniger als 8 von 10 Versuchen innerhalb von 2 Minuten, wird M5b vorgezogen.
+- [ ] Ergebnis in `docs/m5-messung.md` festhalten und mit dem Projektinhaber besprechen, **bevor** die endgültige Umsetzung beginnt. Klappen weniger als 8 von 10 Versuchen innerhalb von 2 Minuten, wird neu entschieden.
 - [ ] Automatisierter Test mit eigenem lokalem DHT, ohne Zugriff auf das öffentliche Netz
 - [ ] Bei einem Relay mit 128 KiB Grenze kommen 5.000 Einträge über mehrere Verbindungen vollständig an
 
-**M5b: Eigener Server** (`server`, `net`)
-- [ ] Zwei Clients ohne direkte Erreichbarkeit gleichen über das Relay ab (automatisierter Test)
-- [ ] Ein Neustart des Servers wird ohne Zutun überstanden
-
 **M6: Anhänge**
-- [ ] 10 MiB über ein eigenes Relay, einmal unterbrochen, kommen mit richtigem Hash an
+- [ ] 10 MiB über eine Direktverbindung, einmal unterbrochen, kommen mit richtigem Hash an
 - [ ] Eine Datei aus Gruppe X ist über Gruppe Y nicht abrufbar
 - [ ] Ein Foto mit GPS-Daten enthält nach dem Hinzufügen keine mehr
 
 **M7: Abrunden**
 - [ ] Fremdwährungen, CSV, PDF, Diagramme
 - [ ] Installierbare Pakete für Linux und Windows, macOS als unsigniertes Archiv
-- [ ] README mit dem Schutzumfang aus §4.4 und einer Anleitung für den Server
+- [ ] README mit dem Schutzumfang aus §4.4
 
 **M8, optional: Android** mit UniFFI und Kotlin. Die Identität darf im Hardware-Keystore liegen, da kein Export vorgesehen ist.
 

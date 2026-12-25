@@ -33,17 +33,10 @@ fn joining_creates_group_and_member() {
 fn own_group_can_be_shared() {
     let mut dev = Device::new(alice(), "Alice");
     let eur = Currency::parse("EUR").unwrap();
-    let servers = vec![
-        "/dns/a.example/p2p/X".to_owned(),
-        "/ip4/1.2.3.4/p2p/Y".to_owned(),
-    ];
-    let id = dev
-        .store
-        .create_group(&dev.key, " Kreta ", eur, servers.clone(), 0)
-        .unwrap();
+    let id = dev.store.create_group(&dev.key, " Kreta ", eur, 0).unwrap();
     let uri = dev.store.info(id).unwrap().invite().unwrap().to_uri();
     let invite = splitp2p_core::invite::Invite::parse(&uri).unwrap();
-    assert_eq!((invite.name(), invite.servers()), ("Kreta", &servers[..]));
+    assert_eq!(invite.name(), "Kreta");
     let mut bob = Device::new(bob(), "Bob");
     assert_eq!(bob.join(&invite), id);
     sync(&mut dev, &mut bob, id);

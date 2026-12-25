@@ -5,7 +5,7 @@ CREATE TABLE profile (
 
 CREATE TABLE groups (
   group_id BLOB PRIMARY KEY, secret BLOB NOT NULL, currency TEXT NOT NULL,
-  name TEXT NOT NULL, servers TEXT NOT NULL, created_at INTEGER NOT NULL
+  name TEXT NOT NULL, created_at INTEGER NOT NULL
 ) STRICT;
 
 CREATE TABLE group_members (

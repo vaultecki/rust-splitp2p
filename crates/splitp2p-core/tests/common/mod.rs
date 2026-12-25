@@ -156,13 +156,7 @@ pub fn mallory() -> KeyPair {
 }
 pub fn invite_named(secret: u8, name: &str) -> Invite {
     let currency = Currency::parse("EUR").unwrap();
-    Invite::new(
-        GroupSecret::from_bytes([secret; 32]),
-        currency,
-        name,
-        vec![],
-    )
-    .unwrap()
+    Invite::new(GroupSecret::from_bytes([secret; 32]), currency, name).unwrap()
 }
 /// The group of the test vectors.
 pub fn invite() -> Invite {
